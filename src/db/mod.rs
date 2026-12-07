@@ -6,6 +6,7 @@ use chrono::Utc;
 use tokio_rusqlite::Connection;
 
 use crate::error::{AppError, AppResult};
+use crate::platform::permissions::{ensure_private_dir, ensure_private_file};
 
 const MIGRATIONS_SQL: &str = include_str!("migrations.sql");
 
@@ -19,11 +20,17 @@ impl Database {
     /// Opens (or creates) a SQLite database at `path`, enables WAL mode, runs migrations,
     /// and seeds default profiles and spokes idempotently.
     pub async fn open(path: &Path) -> AppResult<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            ensure_private_dir(parent)?;
+        }
         let conn = Connection::open(path)
             .await
             .map_err(|e| AppError::Database(e.to_string()))?;
         let db = Self { conn };
         db.init(true).await?;
+        ensure_private_file(path)?;
         Ok(db)
     }
 
