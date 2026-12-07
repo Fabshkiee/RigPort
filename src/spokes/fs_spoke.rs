@@ -175,6 +175,43 @@ impl Spoke for FsSpoke {
                     open_world_hint: false,
                 },
             },
+            SpokeToolSpec {
+                spoke_id: "fs".into(),
+                name: "fs_patch".into(),
+                description: "Applies one or more surgical search-and-replace edits to an existing file atomically and returns a unified diff (requires allow_write)."
+                    .into(),
+                input_schema: schema_from_value(json!({
+                    "type": "object",
+                    "properties": {
+                        "root": { "type": "string", "description": "Allowed root ID or alias." },
+                        "path": { "type": "string", "description": "Relative file path." },
+                        "target": { "type": "string", "description": "Exact existing text to replace (for a single edit)." },
+                        "replacement": { "type": "string", "description": "Replacement text (for a single edit)." },
+                        "replace_all": { "type": "boolean", "description": "Replace all occurrences instead of requiring a unique match (default false)." },
+                        "edits": {
+                            "type": "array",
+                            "description": "Optional list of sequential {target, replacement, replace_all} edits applied atomically.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "target": { "type": "string" },
+                                    "replacement": { "type": "string" },
+                                    "replace_all": { "type": "boolean" }
+                                },
+                                "required": ["target", "replacement"]
+                            }
+                        }
+                    },
+                    "required": ["root", "path"]
+                })),
+                hints: ToolSafetyHints {
+                    title: "Patch File".into(),
+                    read_only_hint: false,
+                    destructive_hint: true,
+                    idempotent_hint: false,
+                    open_world_hint: false,
+                },
+            },
         ]
     }
 
@@ -268,10 +305,130 @@ impl Spoke for FsSpoke {
                         .await?;
                     Ok(json!({ "written_bytes": bytes, "path": path }))
                 }
+                "fs_patch" => {
+                    let root = Self::req_str(&args, "root")?;
+                    let path = Self::req_str(&args, "path")?;
+                    if !ctx.profile.allow_write {
+                        return Err(AppError::Forbidden(
+                            "permission profile does not allow file writes".into(),
+                        ));
+                    }
+
+                    let edits = parse_patch_edits(&args)?;
+                    let current = self
+                        .sandbox
+                        .read_file_paginated(root, path, None, None, filter)
+                        .await?
+                        .content;
+
+                    let (updated, replacements) = apply_patch_edits(&current, &edits)?;
+                    let bytes = self
+                        .sandbox
+                        .write_atomic(root, path, &updated, ctx.profile.allow_write, filter)
+                        .await?;
+                    let diff = TextDiff::from_lines(current.as_str(), updated.as_str())
+                        .unified_diff()
+                        .context_radius(3)
+                        .header(&format!("a/{path}"), &format!("b/{path}"))
+                        .to_string();
+
+                    Ok(json!({
+                        "path": path,
+                        "replacements": replacements,
+                        "written_bytes": bytes,
+                        "diff": diff,
+                    }))
+                }
                 _ => Err(AppError::NotFound(format!("unknown fs tool '{tool_name}'"))),
             }
         })
     }
+}
+
+struct PatchEdit {
+    target: String,
+    replacement: String,
+    replace_all: bool,
+}
+
+fn parse_patch_edits(args: &Map<String, Value>) -> AppResult<Vec<PatchEdit>> {
+    if let Some(arr) = args.get("edits").and_then(|v| v.as_array()) {
+        if arr.is_empty() {
+            return Err(AppError::BadRequest("'edits' array cannot be empty".into()));
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for (idx, item) in arr.iter().enumerate() {
+            let target = item.get("target").and_then(|v| v.as_str()).ok_or_else(|| {
+                AppError::BadRequest(format!("edits[{idx}] missing string 'target'"))
+            })?;
+            let replacement = item
+                .get("replacement")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    AppError::BadRequest(format!("edits[{idx}] missing string 'replacement'"))
+                })?;
+            let replace_all = item
+                .get("replace_all")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            out.push(PatchEdit {
+                target: target.to_string(),
+                replacement: replacement.to_string(),
+                replace_all,
+            });
+        }
+        return Ok(out);
+    }
+
+    let target = args.get("target").and_then(|v| v.as_str()).ok_or_else(|| {
+        AppError::BadRequest("provide either 'edits' array or 'target' + 'replacement'".into())
+    })?;
+    let replacement = args
+        .get("replacement")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::BadRequest("missing required string 'replacement'".into()))?;
+    let replace_all = args
+        .get("replace_all")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Ok(vec![PatchEdit {
+        target: target.to_string(),
+        replacement: replacement.to_string(),
+        replace_all,
+    }])
+}
+
+fn apply_patch_edits(original: &str, edits: &[PatchEdit]) -> AppResult<(String, usize)> {
+    let mut current = original.to_string();
+    let mut total_replacements = 0usize;
+
+    for (idx, edit) in edits.iter().enumerate() {
+        if edit.target.is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "edit[{idx}] target cannot be empty"
+            )));
+        }
+        let count = current.matches(&edit.target).count();
+        if count == 0 {
+            return Err(AppError::BadRequest(format!(
+                "edit[{idx}] target text not found in file"
+            )));
+        }
+        if count > 1 && !edit.replace_all {
+            return Err(AppError::Conflict(format!(
+                "edit[{idx}] matched {count} occurrences; include more surrounding context or set replace_all=true"
+            )));
+        }
+        if edit.replace_all {
+            current = current.replace(&edit.target, &edit.replacement);
+            total_replacements += count;
+        } else {
+            current = current.replacen(&edit.target, &edit.replacement, 1);
+            total_replacements += 1;
+        }
+    }
+
+    Ok((current, total_replacements))
 }
 
 fn search_inside_root(
@@ -450,5 +607,41 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(written["written_bytes"], 5);
+
+        // Surgical fs_patch: unique match succeeds, ambiguous match fails, read-only profile fails
+        let mut patch_args = Map::new();
+        patch_args.insert("root".into(), json!("proj"));
+        patch_args.insert("path".into(), json!("main.rs"));
+        patch_args.insert("target".into(), json!("println!(\"hi\");"));
+        patch_args.insert("replacement".into(), json!("println!(\"rigport\");"));
+        assert!(matches!(
+            spoke
+                .call_tool("fs_patch", patch_args.clone(), &ro_ctx)
+                .await,
+            Err(AppError::Forbidden(_))
+        ));
+        let patched = spoke
+            .call_tool("fs_patch", patch_args, &rw_ctx)
+            .await
+            .unwrap();
+        assert_eq!(patched["replacements"], 1);
+        assert!(
+            patched["diff"]
+                .as_str()
+                .unwrap()
+                .contains("+    println!(\"rigport\");")
+        );
+
+        // Ambiguous target without replace_all returns Conflict
+        std::fs::write(work.join("dup.txt"), "foo\nfoo\n").unwrap();
+        let mut ambig = Map::new();
+        ambig.insert("root".into(), json!("proj"));
+        ambig.insert("path".into(), json!("dup.txt"));
+        ambig.insert("target".into(), json!("foo"));
+        ambig.insert("replacement".into(), json!("bar"));
+        assert!(matches!(
+            spoke.call_tool("fs_patch", ambig, &rw_ctx).await,
+            Err(AppError::Conflict(_))
+        ));
     }
 }
