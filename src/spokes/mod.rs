@@ -166,6 +166,15 @@ impl SpokeManager {
         self.enabled.read().await.contains(spoke_id)
     }
 
+    /// Returns all tools registered for `spoke_id` (even when disabled) for Admin UI inspection.
+    pub async fn list_tools_for_spoke(&self, spoke_id: &str) -> Vec<SpokeToolSpec> {
+        let spokes = self.spokes.read().await;
+        spokes
+            .get(spoke_id)
+            .map(|s| s.list_tools())
+            .unwrap_or_default()
+    }
+
     /// Lists tools visible to the given `PermissionProfile`, respecting enabled spokes.
     pub async fn list_tools_for_profile(&self, profile: &PermissionProfile) -> Vec<SpokeToolSpec> {
         let spokes = self.spokes.read().await;

@@ -15,7 +15,34 @@ use crate::state::AppState;
 
 pub async fn list_spokes(State(state): State<AppState>) -> AppResult<Json<Value>> {
     let spokes = state.db.list_spokes().await?;
-    Ok(Json(json!({ "spokes": spokes })))
+    let mut enriched = Vec::with_capacity(spokes.len());
+    for sp in spokes {
+        let tools: Vec<Value> = state
+            .spokes
+            .list_tools_for_spoke(&sp.id)
+            .await
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "title": t.hints.title,
+                    "description": t.description,
+                    "read_only": t.hints.read_only_hint,
+                    "destructive": t.hints.destructive_hint,
+                })
+            })
+            .collect();
+        enriched.push(json!({
+            "id": sp.id,
+            "name": sp.name,
+            "kind": sp.kind,
+            "enabled": sp.enabled,
+            "config_json": sp.config_json,
+            "updated_at": sp.updated_at,
+            "tools": tools,
+        }));
+    }
+    Ok(Json(json!({ "spokes": enriched })))
 }
 
 #[derive(Debug, Deserialize)]
