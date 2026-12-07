@@ -377,26 +377,36 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
         .await
         .unwrap();
     assert_eq!(init_resp.status(), StatusCode::OK);
+    let init_ct = init_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        init_ct.contains("application/json"),
+        "expected application/json in stateless json_response mode, got: {init_ct}"
+    );
     let session_id = init_resp
         .headers()
         .get("mcp-session-id")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
 
     // Send notifications/initialized
+    let mut notif_req = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "rig.tail123.ts.net")
+        .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream");
+    if let Some(sid) = &session_id {
+        notif_req = notif_req.header("mcp-session-id", sid);
+    }
     let _ = hub
         .clone()
         .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/mcp")
-                .header(header::HOST, "rig.tail123.ts.net")
-                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::ACCEPT, "application/json, text/event-stream")
-                .header("mcp-session-id", &session_id)
+            notif_req
                 .body(Body::from(
                     r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
                 ))
@@ -406,17 +416,20 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
         .unwrap();
 
     // tools/list -> verifies ToolAnnotations & read_only_vault profile filtering (no fs_write)
+    let mut list_req = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "rig.tail123.ts.net")
+        .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream");
+    if let Some(sid) = &session_id {
+        list_req = list_req.header("mcp-session-id", sid);
+    }
     let list_resp = hub
         .clone()
         .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/mcp")
-                .header(header::HOST, "rig.tail123.ts.net")
-                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .header(header::ACCEPT, "application/json, text/event-stream")
-                .header("mcp-session-id", &session_id)
+            list_req
                 .body(Body::from(
                     r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
                 ))
@@ -439,18 +452,20 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
     }
 
     // tools/call fs_read on readme.md succeeds, .env is denied and logged
+    let mut call_ok_req = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "rig.tail123.ts.net")
+        .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream");
+    if let Some(sid) = &session_id {
+        call_ok_req = call_ok_req.header("mcp-session-id", sid);
+    }
     let call_ok = body_json(
         hub.clone()
             .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/mcp")
-                    .header(header::HOST, "rig.tail123.ts.net")
-                .header(header::HOST, "rig.tail123.ts.net")
-                    .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::ACCEPT, "application/json, text/event-stream")
-                    .header("mcp-session-id", &session_id)
+                call_ok_req
                     .body(Body::from(
                         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fs_read","arguments":{"root":"work","path":"readme.md"}}}"#,
                     ))
@@ -462,18 +477,20 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
     .await;
     assert_eq!(call_ok["result"]["isError"], false);
 
+    let mut call_env_req = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "rig.tail123.ts.net")
+        .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream");
+    if let Some(sid) = &session_id {
+        call_env_req = call_env_req.header("mcp-session-id", sid);
+    }
     let call_env = body_json(
         hub.clone()
             .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/mcp")
-                    .header(header::HOST, "rig.tail123.ts.net")
-                .header(header::HOST, "rig.tail123.ts.net")
-                    .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::ACCEPT, "application/json, text/event-stream")
-                    .header("mcp-session-id", &session_id)
+                call_env_req
                     .body(Body::from(
                         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"fs_read","arguments":{"root":"work","path":".env"}}}"#,
                     ))
