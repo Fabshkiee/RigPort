@@ -63,6 +63,27 @@ pub async fn detect_and_start_funnel(hub_port: u16) -> AppResult<PublicEndpointS
     })
 }
 
+/// Disables the persistent background funnel created by `detect_and_start_funnel`.
+pub async fn stop_funnel() -> AppResult<()> {
+    let out = Command::new("tailscale")
+        .args(["funnel", "--bg", "off"])
+        .output()
+        .await
+        .map_err(|e| AppError::Internal(format!("failed to run tailscale funnel off: {e}")))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::Internal(format!(
+            "tailscale funnel off failed: {}",
+            if stderr.trim().is_empty() {
+                "unknown error"
+            } else {
+                stderr.trim()
+            }
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -28,6 +28,7 @@ impl IngressManager {
     pub async fn apply_current(&self) {
         self.stop_child().await;
 
+        let previous_mode = self.state.public_endpoint.read().await.mode;
         let mode_str = self
             .state
             .db
@@ -37,6 +38,13 @@ impl IngressManager {
             .flatten()
             .unwrap_or_else(|| "localhost_only".to_string());
         let mode = IngressMode::parse(&mode_str).unwrap_or(IngressMode::LocalhostOnly);
+
+        if previous_mode == IngressMode::TailscaleFunnel
+            && mode != IngressMode::TailscaleFunnel
+            && let Err(err) = tailscale::stop_funnel().await
+        {
+            tracing::warn!(error = %err, "failed to disable tailscale funnel");
+        }
 
         let new_ep = match mode {
             IngressMode::LocalhostOnly => static_url::localhost_state(self.state.hub_port),
