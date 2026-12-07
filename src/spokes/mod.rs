@@ -1,3 +1,4 @@
+pub mod dev_spoke;
 pub mod fs_spoke;
 
 use std::collections::{HashMap, HashSet};
