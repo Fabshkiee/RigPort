@@ -9,6 +9,7 @@ use std::time::Instant;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, RwLock, broadcast};
+use webauthn_rs::prelude::{PasskeyAuthentication, PasskeyRegistration};
 
 use crate::db::Database;
 use crate::security::sandbox::SandboxPool;
@@ -128,6 +129,12 @@ pub struct PendingPushApproval {
     pub expires_at: DateTime<Utc>,
 }
 
+pub struct PendingPasskeyReg {
+    pub label: String,
+    pub rp_id: String,
+    pub reg_state: PasskeyRegistration,
+}
+
 /// Shared application state across both Hub (:3000) and Admin (:8080) servers.
 #[derive(Clone)]
 pub struct AppState {
@@ -146,6 +153,8 @@ pub struct AppState {
     pub passkey_tickets: Arc<RwLock<HashMap<String, PasskeyEnrollTicket>>>,
     pub pending_pushes: Arc<RwLock<HashMap<String, PendingPushApproval>>>,
     pub pending_auth_sessions: Arc<RwLock<HashMap<String, PendingAuthSession>>>,
+    pub passkey_reg_states: Arc<RwLock<HashMap<String, PendingPasskeyReg>>>,
+    pub passkey_auth_states: Arc<RwLock<HashMap<String, PasskeyAuthentication>>>,
 }
 
 impl AppState {
@@ -176,6 +185,8 @@ impl AppState {
             passkey_tickets: Arc::new(RwLock::new(HashMap::new())),
             pending_pushes: Arc::new(RwLock::new(HashMap::new())),
             pending_auth_sessions: Arc::new(RwLock::new(HashMap::new())),
+            passkey_reg_states: Arc::new(RwLock::new(HashMap::new())),
+            passkey_auth_states: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
