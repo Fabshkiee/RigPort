@@ -10,7 +10,7 @@ use std::time::Instant;
 use axum::{
     Json, Router,
     extract::{Request, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -19,6 +19,7 @@ use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
 };
 use serde_json::json;
+use tower_http::cors::CorsLayer;
 
 use crate::hub::mcp_handler::{AuthPrincipal, RigPortMcpServer};
 use crate::security::crypto::sha256_hex;
@@ -33,7 +34,9 @@ pub fn build_hub_router(state: AppState) -> Router {
     let mcp_service = StreamableHttpService::new(
         move || Ok(RigPortMcpServer::new(state_mcp.clone())),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default().disable_allowed_hosts(),
+        StreamableHttpServerConfig::default()
+            .disable_allowed_hosts()
+            .with_json_response(true),
     );
 
     let protected_mcp = Router::new()
@@ -43,6 +46,11 @@ pub fn build_hub_router(state: AppState) -> Router {
             mcp_bearer_auth_middleware,
         ))
         .layer(middleware::from_fn(mcp_probe_and_log_middleware));
+
+    let cors = CorsLayer::very_permissive().expose_headers([
+        header::WWW_AUTHENTICATE,
+        HeaderName::from_static("mcp-session-id"),
+    ]);
 
     Router::new()
         .route(
@@ -89,6 +97,7 @@ pub fn build_hub_router(state: AppState) -> Router {
             limiter,
             rate_limit_middleware,
         ))
+        .layer(cors)
         .with_state(state)
 }
 

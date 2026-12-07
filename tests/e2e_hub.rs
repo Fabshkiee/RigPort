@@ -107,6 +107,32 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
 
     let (state, hub, admin) = setup_test_rig(&work).await;
 
+    // 1a. CORS OPTIONS preflight on /mcp succeeds with permissive headers
+    let preflight = hub
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/mcp")
+                .header(header::HOST, "rig.tail123.ts.net")
+                .header(header::ORIGIN, "https://gemini.google.com")
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(
+                    header::ACCESS_CONTROL_REQUEST_HEADERS,
+                    "authorization, content-type, accept, mcp-session-id",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::OK);
+    assert!(
+        preflight
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+    );
+
     // 1. Unauthenticated /mcp returns 401 + WWW-Authenticate
     let unauth_resp = hub
         .clone()
