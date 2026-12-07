@@ -1,3 +1,5 @@
+pub mod fs_spoke;
+
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
