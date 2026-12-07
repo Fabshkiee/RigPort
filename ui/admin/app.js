@@ -209,10 +209,14 @@ async function refreshStatus() {
     custom_domain: "Custom HTTPS",
   }[s.mode] || s.mode;
   document.getElementById("sidebar-mode-chip").textContent = modeLabel;
-  document.getElementById("sidebar-health-pill").textContent =
-    `RSS ${fmtBytes(s.rss_bytes)} · Up ${fmtUptime(s.uptime_secs)} · RP: ${s.rp_id}`;
+  const health = `RSS ${fmtBytes(s.rss_bytes)} · Up ${fmtUptime(s.uptime_secs)}`;
+  const healthPill = document.getElementById("sidebar-health-pill");
+  healthPill.textContent = health;
+  healthPill.title = `${health} · RP: ${s.rp_id}`;
 
-  document.getElementById("mcp-url-display").textContent = s.mcp_url;
+  const mcpDisplay = document.getElementById("mcp-url-display");
+  mcpDisplay.textContent = s.mcp_url;
+  mcpDisplay.title = s.mcp_url;
   const killBtn = document.getElementById("kill-switch-btn");
   killBtn.textContent = state.killSwitch ? "Resume Hub" : "Pause Hub";
   killBtn.classList.toggle("armed", state.killSwitch);
@@ -223,7 +227,13 @@ async function refreshStatus() {
   document.getElementById("stat-spokes").textContent = `${s.active_spokes} / ${s.total_spokes}`;
 
   document.getElementById("svg-ingress-mode").textContent = modeLabel;
-  document.getElementById("svg-ingress-host").textContent = s.base_url.replace(/^https?:\/\//, "");
+  const ingressHost = s.base_url.replace(/^https?:\/\//, "");
+  const hostEl = document.getElementById("svg-ingress-host");
+  hostEl.textContent =
+    ingressHost.length > 23 ? `${ingressHost.slice(0, 22)}…` : ingressHost;
+  const hostTip = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  hostTip.textContent = s.base_url;
+  hostEl.appendChild(hostTip);
   document.getElementById("svg-token-count").textContent = `${s.active_tokens} active sessions`;
   document.getElementById("svg-hub-state").textContent = state.killSwitch ? "Paused" : "Armed";
   document.getElementById("svg-hub-lamp").classList.toggle("kill", state.killSwitch);
