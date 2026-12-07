@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use axum::http::request::Parts;
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::ServerHandler;
@@ -66,7 +69,16 @@ impl ServerHandler for RigPortMcpServer {
             .spokes
             .list_tools_for_profile(&principal.profile)
             .await;
-        let tools = specs.into_iter().map(|s| s.to_rmcp_tool()).collect();
+        let tools = specs
+            .into_iter()
+            .map(|s| {
+                let mut tool = s.to_rmcp_tool();
+                let sanitized = sanitize_schema_for_gemini(&tool.input_schema);
+                tool.input_schema = Arc::new(sanitized);
+                tool.output_schema = None;
+                tool
+            })
+            .collect();
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -104,6 +116,240 @@ impl ServerHandler for RigPortMcpServer {
             Err(err) => Ok(CallToolResponse::from(CallToolResult::error(vec![
                 ContentBlock::text(err.to_string()),
             ]))),
+        }
+    }
+}
+
+const RUST_INT_FORMATS: &[&str] = &[
+    "uint", "uint8", "uint16", "uint32", "uint64", "int32", "int64",
+];
+
+/// Normalizes a JSON Schema object for Gemini's OpenAPI/FunctionDeclaration validator:
+/// - Removes `$schema`, `$defs`, `definitions`
+/// - Recursively inlines `$ref` pointers
+/// - Flattens nullable `type` arrays (`["string", "null"]` -> `"string"`)
+/// - Flattens 2-element `anyOf` / `oneOf` with a `{"type": "null"}` branch
+/// - Strips Rust-specific integer `format` values
+pub fn sanitize_schema_for_gemini(schema: &Map<String, Value>) -> Map<String, Value> {
+    let mut defs = Map::new();
+    if let Some(Value::Object(d)) = schema.get("$defs") {
+        for (k, v) in d {
+            defs.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(Value::Object(d)) = schema.get("definitions") {
+        for (k, v) in d {
+            defs.insert(k.clone(), v.clone());
+        }
+    }
+
+    let mut visited = HashSet::new();
+    match sanitize_value(&Value::Object(schema.clone()), &defs, &mut visited) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+fn is_null_branch(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => m.get("type").and_then(|t| t.as_str()) == Some("null"),
+        _ => false,
+    }
+}
+
+fn sanitize_value(val: &Value, defs: &Map<String, Value>, visited: &mut HashSet<String>) -> Value {
+    match val {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| sanitize_value(item, defs, visited))
+                .collect(),
+        ),
+        Value::Object(orig) => {
+            // Inline `$ref` if present
+            if let Some(Value::String(ref_str)) = orig.get("$ref") {
+                let target_name = ref_str
+                    .strip_prefix("#/$defs/")
+                    .or_else(|| ref_str.strip_prefix("#/definitions/"));
+                if let Some(name) = target_name
+                    && visited.insert(name.to_string())
+                    && let Some(def_val) = defs.get(name)
+                {
+                    let mut inlined = sanitize_value(def_val, defs, visited);
+                    visited.remove(name);
+                    if let Value::Object(ref mut inlined_map) = inlined {
+                        // Preserve sibling annotations (like description) from the ref site
+                        for (k, v) in orig {
+                            if k != "$ref" && !inlined_map.contains_key(k) {
+                                inlined_map.insert(k.clone(), sanitize_value(v, defs, visited));
+                            }
+                        }
+                    }
+                    return inlined;
+                }
+            }
+
+            let mut out = Map::new();
+            for (k, v) in orig {
+                if matches!(k.as_str(), "$schema" | "$defs" | "definitions" | "$ref") {
+                    continue;
+                }
+
+                // Strip Rust-specific integer format hints
+                if k == "format"
+                    && let Value::String(fmt_str) = v
+                    && RUST_INT_FORMATS.contains(&fmt_str.as_str())
+                {
+                    continue;
+                }
+
+                // Convert nullable type arrays `["string", "null"]` -> `"string"`
+                if k == "type"
+                    && let Value::Array(types) = v
+                {
+                    if let Some(concrete) = types
+                        .iter()
+                        .filter_map(|t| t.as_str())
+                        .find(|t| *t != "null")
+                    {
+                        out.insert(k.clone(), Value::String(concrete.to_string()));
+                    }
+                    continue;
+                }
+
+                // Flatten 2-element `anyOf` / `oneOf` where one branch is `{"type": "null"}`
+                if (k == "anyOf" || k == "oneOf")
+                    && let Value::Array(branches) = v
+                    && branches.len() == 2
+                {
+                    let non_null = if is_null_branch(&branches[0]) {
+                        Some(&branches[1])
+                    } else if is_null_branch(&branches[1]) {
+                        Some(&branches[0])
+                    } else {
+                        None
+                    };
+                    if let Some(branch) = non_null {
+                        let flattened = sanitize_value(branch, defs, visited);
+                        if let Value::Object(branch_map) = flattened {
+                            for (bk, bv) in branch_map {
+                                out.insert(bk, bv);
+                            }
+                            continue;
+                        }
+                    }
+                }
+
+                out.insert(k.clone(), sanitize_value(v, defs, visited));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::security::sandbox::SandboxPool;
+    use crate::spokes::Spoke;
+    use crate::spokes::dev_spoke::DevSpoke;
+    use crate::spokes::fs_spoke::FsSpoke;
+    use crate::spokes::sys_spoke::SysSpoke;
+    use serde_json::json;
+
+    fn assert_gemini_clean(v: &Value) {
+        match v {
+            Value::Object(map) => {
+                assert!(!map.contains_key("$schema"), "found $schema in {map:?}");
+                assert!(!map.contains_key("$ref"), "found $ref in {map:?}");
+                assert!(!map.contains_key("$defs"), "found $defs in {map:?}");
+                assert!(
+                    !map.contains_key("definitions"),
+                    "found definitions in {map:?}"
+                );
+                assert!(!map.contains_key("anyOf"), "found anyOf in {map:?}");
+                assert!(!map.contains_key("oneOf"), "found oneOf in {map:?}");
+                if let Some(t) = map.get("type") {
+                    assert!(!t.is_array(), "found array-typed 'type' in {map:?}");
+                }
+                if let Some(Value::String(fmt)) = map.get("format") {
+                    assert!(
+                        !RUST_INT_FORMATS.contains(&fmt.as_str()),
+                        "found Rust integer format '{fmt}' in {map:?}"
+                    );
+                }
+                for child in map.values() {
+                    assert_gemini_clean(child);
+                }
+            }
+            Value::Array(arr) => {
+                for child in arr {
+                    assert_gemini_clean(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn sanitizes_schemars_v1_constructs_for_gemini() {
+        let raw = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "$defs": {
+                "LineLimit": {
+                    "type": ["integer", "null"],
+                    "format": "uint64",
+                    "minimum": 1
+                }
+            },
+            "properties": {
+                "path": {
+                    "anyOf": [
+                        { "type": "string" },
+                        { "type": "null" }
+                    ],
+                    "description": "Optional path"
+                },
+                "limit": {
+                    "$ref": "#/$defs/LineLimit",
+                    "description": "Max lines"
+                }
+            }
+        });
+        let map = raw.as_object().unwrap();
+        let cleaned = sanitize_schema_for_gemini(map);
+        let cleaned_val = Value::Object(cleaned.clone());
+        assert_gemini_clean(&cleaned_val);
+        assert_eq!(cleaned["properties"]["path"]["type"], "string");
+        assert_eq!(
+            cleaned["properties"]["path"]["description"],
+            "Optional path"
+        );
+        assert_eq!(cleaned["properties"]["limit"]["type"], "integer");
+        assert_eq!(cleaned["properties"]["limit"]["description"], "Max lines");
+    }
+
+    #[test]
+    fn all_builtin_spoke_tools_pass_gemini_schema_validation() {
+        let sandbox = SandboxPool::new(None);
+        let spokes: Vec<Box<dyn Spoke>> = vec![
+            Box::new(FsSpoke::new(sandbox.clone())),
+            Box::new(DevSpoke::new(sandbox)),
+            Box::new(SysSpoke::new()),
+        ];
+
+        for spoke in spokes {
+            for spec in spoke.list_tools() {
+                let mut tool = spec.to_rmcp_tool();
+                let sanitized = sanitize_schema_for_gemini(&tool.input_schema);
+                tool.input_schema = Arc::new(sanitized);
+                tool.output_schema = None;
+
+                assert!(tool.output_schema.is_none());
+                assert_gemini_clean(&Value::Object((*tool.input_schema).clone()));
+            }
         }
     }
 }

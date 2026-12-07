@@ -316,7 +316,23 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
     let access_token = tokens["access_token"].as_str().unwrap().to_string();
     let refresh_token = tokens["refresh_token"].as_str().unwrap().to_string();
 
-    // 5. Authenticated MCP initialize + tools/list + tools/call
+    // 5a. GET /mcp returns 405 Method Not Allowed immediately (prevents idle SSE hang on probes)
+    let get_mcp = hub
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/mcp")
+                .header(header::HOST, "rig.tail123.ts.net")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_mcp.status(), StatusCode::METHOD_NOT_ALLOWED);
+
+    // 5b. Authenticated MCP initialize with Accept: application/json only (middleware normalizes Accept)
     let init_resp = hub
         .clone()
         .oneshot(
@@ -326,7 +342,7 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
                 .header(header::HOST, "rig.tail123.ts.net")
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header(header::ACCEPT, "application/json")
                 .body(Body::from(
                     r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"e2e","version":"1.0"}}}"#,
                 ))

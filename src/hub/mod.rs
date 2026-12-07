@@ -5,11 +5,12 @@ pub mod mcp_handler;
 pub mod oauth;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::{
     Json, Router,
     extract::{Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -35,13 +36,13 @@ pub fn build_hub_router(state: AppState) -> Router {
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
 
-    let protected_mcp =
-        Router::new()
-            .nest_service("/mcp", mcp_service)
-            .layer(middleware::from_fn_with_state(
-                state.clone(),
-                mcp_bearer_auth_middleware,
-            ));
+    let protected_mcp = Router::new()
+        .nest_service("/mcp", mcp_service)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            mcp_bearer_auth_middleware,
+        ))
+        .layer(middleware::from_fn(mcp_probe_and_log_middleware));
 
     Router::new()
         .route(
@@ -89,6 +90,67 @@ pub fn build_hub_router(state: AppState) -> Router {
             rate_limit_middleware,
         ))
         .with_state(state)
+}
+
+async fn mcp_probe_and_log_middleware(mut req: Request, next: Next) -> Response {
+    let start = Instant::now();
+    let method = req.method().clone();
+    let user_agent = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_string();
+    let orig_accept = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_string();
+    let session_id = req
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-")
+        .to_string();
+
+    // Return 405 immediately on GET /mcp so registration probes never hang on an idle SSE stream.
+    if method == Method::GET {
+        let resp = StatusCode::METHOD_NOT_ALLOWED.into_response();
+        tracing::info!(
+            method = %method,
+            user_agent = %user_agent,
+            accept = %orig_accept,
+            mcp_session_id = %session_id,
+            status = resp.status().as_u16(),
+            duration_ms = start.elapsed().as_millis() as u64,
+            "mcp request"
+        );
+        return resp;
+    }
+
+    // Normalize POST /mcp Accept header so rmcp never rejects probes with 406 Not Acceptable.
+    if method == Method::POST {
+        let lower = orig_accept.to_ascii_lowercase();
+        if !(lower.contains("application/json") && lower.contains("text/event-stream")) {
+            req.headers_mut().insert(
+                header::ACCEPT,
+                HeaderValue::from_static("application/json, text/event-stream"),
+            );
+        }
+    }
+
+    let resp = next.run(req).await;
+    tracing::info!(
+        method = %method,
+        user_agent = %user_agent,
+        accept = %orig_accept,
+        mcp_session_id = %session_id,
+        status = resp.status().as_u16(),
+        duration_ms = start.elapsed().as_millis() as u64,
+        "mcp request"
+    );
+    resp
 }
 
 async fn mcp_bearer_auth_middleware(
