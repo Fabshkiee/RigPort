@@ -1,19 +1,48 @@
 pub mod cimd;
 pub mod discovery;
 pub mod factors;
+pub mod mcp_handler;
 pub mod oauth;
 
+use std::sync::Arc;
+
 use axum::{
-    Router, middleware,
+    Json, Router,
+    extract::{Request, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
+use rmcp::transport::streamable_http_server::{
+    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+};
+use serde_json::json;
 
+use crate::hub::mcp_handler::{AuthPrincipal, RigPortMcpServer};
+use crate::security::crypto::sha256_hex;
 use crate::security::rate_limit::{RateLimiter, rate_limit_middleware};
 use crate::state::AppState;
 
 /// Builds the public MCP Hub + OAuth 2.1 router (`:3000`).
 pub fn build_hub_router(state: AppState) -> Router {
     let limiter = RateLimiter::new(60.0, 2.0);
+
+    let state_mcp = state.clone();
+    let mcp_service = StreamableHttpService::new(
+        move || Ok(RigPortMcpServer::new(state_mcp.clone())),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default(),
+    );
+
+    let protected_mcp =
+        Router::new()
+            .nest_service("/mcp", mcp_service)
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                mcp_bearer_auth_middleware,
+            ));
+
     Router::new()
         .route(
             "/.well-known/oauth-protected-resource",
@@ -54,9 +83,81 @@ pub fn build_hub_router(state: AppState) -> Router {
             "/oauth/consent/push/{id}/status",
             get(factors::consent_push_status),
         )
+        .merge(protected_mcp)
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,
         ))
         .with_state(state)
+}
+
+async fn mcp_bearer_auth_middleware(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let base = state
+        .public_endpoint
+        .read()
+        .await
+        .base_url
+        .trim_end_matches('/')
+        .to_string();
+    let challenge =
+        format!(r#"Bearer resource_metadata="{base}/.well-known/oauth-protected-resource""#);
+
+    if state.is_kill_switch_active() {
+        return unauthorized_with_challenge(&challenge, "RigPort Global Kill Switch is active");
+    }
+
+    let raw_bearer = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| {
+            s.strip_prefix("Bearer ")
+                .or_else(|| s.strip_prefix("bearer "))
+        })
+        .map(str::trim);
+
+    let Some(token) = raw_bearer.filter(|t| !t.is_empty()) else {
+        return unauthorized_with_challenge(&challenge, "missing Bearer access token");
+    };
+
+    let token_hash = sha256_hex(token);
+    let tok_rec = match state.db.find_active_token_by_access_hash(&token_hash).await {
+        Ok(Some(t)) => t,
+        _ => return unauthorized_with_challenge(&challenge, "invalid, expired, or revoked token"),
+    };
+
+    let profile = match state.db.get_profile(&tok_rec.profile_id).await {
+        Ok(Some(p)) => p,
+        _ => return unauthorized_with_challenge(&challenge, "token profile no longer exists"),
+    };
+
+    let db_touch = state.db.clone();
+    let tid = tok_rec.id.clone();
+    tokio::spawn(async move {
+        let _ = db_touch.touch_token_used(&tid).await;
+    });
+
+    req.extensions_mut().insert(AuthPrincipal {
+        client_id: tok_rec.client_id,
+        token_id: tok_rec.id,
+        profile,
+    });
+
+    next.run(req).await
+}
+
+fn unauthorized_with_challenge(challenge: &str, msg: &str) -> Response {
+    let mut resp = (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "unauthorized", "message": msg })),
+    )
+        .into_response();
+    if let Ok(val) = HeaderValue::from_str(challenge) {
+        resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
+    }
+    resp
 }
