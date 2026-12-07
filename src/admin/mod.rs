@@ -7,20 +7,28 @@ pub mod api_status;
 
 use axum::{
     Json, Router,
-    extract::State,
+    body::Body,
+    extract::{Path, State},
+    http::{Response, StatusCode, header},
     middleware,
-    response::Html,
+    response::{Html, IntoResponse},
     routing::{delete, get, patch, post},
 };
+use rust_embed::RustEmbed;
 use serde_json::json;
 
 use crate::security::loopback_guard::admin_loopback_guard;
 use crate::state::AppState;
 
+#[derive(RustEmbed)]
+#[folder = "ui/"]
+pub struct UiAssets;
+
 /// Builds the private loopback-only Admin Control Plane router (`127.0.0.1:8080`).
 pub fn build_admin_router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(admin_index_stub))
+        .route("/", get(admin_index))
+        .route("/admin/{*path}", get(admin_static_asset))
         .route("/api/ping", get(api_ping))
         .route("/api/status", get(api_status::get_status))
         .route("/api/kill-switch", post(api_status::post_kill_switch))
@@ -79,11 +87,30 @@ pub fn build_admin_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn admin_index_stub(State(state): State<AppState>) -> Html<String> {
-    Html(format!(
-        r#"<!doctype html><html><head><meta name="rigport-csrf" content="{}"><title>RigPort Admin</title></head><body>RigPort Control Plane</body></html>"#,
-        state.csrf_token
-    ))
+async fn admin_index(State(state): State<AppState>) -> impl IntoResponse {
+    match UiAssets::get("admin/index.html") {
+        Some(file) => {
+            let html =
+                String::from_utf8_lossy(&file.data).replace("__RIGPORT_CSRF__", &state.csrf_token);
+            Html(html).into_response()
+        }
+        None => (StatusCode::NOT_FOUND, "admin UI missing").into_response(),
+    }
+}
+
+async fn admin_static_asset(Path(path): Path<String>) -> impl IntoResponse {
+    let key = format!("admin/{}", path.trim_start_matches('/'));
+    match UiAssets::get(&key) {
+        Some(file) => {
+            let mime = mime_guess::from_path(&key).first_or_octet_stream();
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime.as_ref())
+                .body(Body::from(file.data.into_owned()))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        None => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
 }
 
 async fn api_ping() -> Json<serde_json::Value> {
@@ -273,6 +300,26 @@ mod tests {
             .uri("/api/audit?limit=10")
             .header(header::HOST, "127.0.0.1:8080")
             .header("x-rigport-csrf", "boot-csrf-secret")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Embedded Admin UI injects CSRF token and serves CSS/JS
+        let req = Request::builder()
+            .uri("/")
+            .header(header::HOST, "127.0.0.1:8080")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let html = String::from_utf8_lossy(&html_bytes);
+        assert!(html.contains(r#"<meta name="rigport-csrf" content="boot-csrf-secret" />"#));
+
+        let req = Request::builder()
+            .uri("/admin/style.css")
+            .header(header::HOST, "127.0.0.1:8080")
             .body(Body::empty())
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();

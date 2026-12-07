@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RigPort — Authorize MCP Access</title>
+  <style>
+    :root { --bg: #0e1014; --panel: #15181f; --border: #272c36; --text: #e6e9ef; --muted: #8b93a5; --ok: #2ec27e; --warn: #e5a50a; --bad: #e01b24; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+    .card { width: min(480px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 24px; }
+    h1 { margin: 0 0 8px; font-size: 18px; }
+    .badge { display: inline-block; font-size: 11px; font-family: monospace; padding: 3px 8px; border-radius: 3px; border: 1px solid var(--border); margin-bottom: 12px; }
+    .badge.verified { color: #8be8bd; border-color: #2a5d48; background: #12241c; }
+    .badge.unverified { color: #ffcf86; border-color: #8a5a14; background: #291c08; }
+    .meta { font-size: 12px; color: var(--muted); word-break: break-all; margin-bottom: 16px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
+    select, input { width: 100%; margin-top: 4px; padding: 8px 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 3px; }
+    .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+    button { padding: 9px 14px; border-radius: 3px; border: 1px solid var(--border); background: #224b3a; color: #fff; font-weight: 500; cursor: pointer; }
+    button.secondary { background: #1c2029; }
+    .status { margin-top: 12px; font-size: 12px; color: var(--warn); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Authorize MCP Client</h1>
+    <div id="client-badge" class="badge __BADGE_CLASS__">__BADGE_LABEL__</div>
+    <div class="meta">
+      <div>Client: <strong>__CLIENT_NAME__</strong></div>
+      <div>Callback: <code>__REDIRECT_URI__</code></div>
+    </div>
+
+    <label>Permission Profile
+      <select id="profile-select">__PROFILE_OPTIONS__</select>
+    </label>
+
+    <div class="actions">
+      <button id="passkey-btn" type="button" class="__PASSKEY_CLASS__">Approve with Biometric Passkey</button>
+      <div id="totp-wrap" class="__TOTP_CLASS__">
+        <input id="totp-input" type="text" maxlength="6" placeholder="6-digit Authenticator Code" />
+        <button id="totp-btn" type="button" style="width:100%;margin-top:6px;">Approve with TOTP</button>
+      </div>
+      <button id="push-btn" type="button" class="secondary">Approve via Local Admin UI (Push Code)</button>
+    </div>
+
+    <div id="status-msg" class="status"></div>
+  </main>
+
+  <script>
+    const AUTH_REQ_ID = "__AUTH_REQ_ID__";
+    const statusEl = document.getElementById("status-msg");
+    const profileSel = document.getElementById("profile-select");
+
+    function b64uToBuf(str) {
+      const pad = "=".repeat((4 - (str.length % 4)) % 4);
+      const b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64);
+      return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    }
+    function bufToB64u(buf) {
+      const bytes = new Uint8Array(buf);
+      let s = "";
+      bytes.forEach((b) => (s += String.fromCharCode(b)));
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    document.getElementById("passkey-btn")?.addEventListener("click", async () => {
+      try {
+        statusEl.textContent = "Starting Passkey verification...";
+        const startRes = await fetch("/oauth/consent/passkey/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ auth_req_id: AUTH_REQ_ID }),
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok) throw new Error(startData.error || "Passkey start failed");
+
+        const pk = startData.publicKey;
+        pk.challenge = b64uToBuf(pk.challenge);
+        if (pk.allowCredentials) {
+          pk.allowCredentials = pk.allowCredentials.map((c) => ({ ...c, id: b64uToBuf(c.id) }));
+        }
+        const cred = await navigator.credentials.get({ publicKey: pk });
+        const payload = {
+          auth_req_id: AUTH_REQ_ID,
+          profile_id: profileSel.value,
+          credential: {
+            id: cred.id,
+            rawId: bufToB64u(cred.rawId),
+            type: cred.type,
+            response: {
+              authenticatorData: bufToB64u(cred.response.authenticatorData),
+              clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+              signature: bufToB64u(cred.response.signature),
+              userHandle: cred.response.userHandle ? bufToB64u(cred.response.userHandle) : null,
+            },
+          },
+        };
+        const fin = await fetch("/oauth/consent/passkey/finish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const finData = await fin.json();
+        if (!fin.ok) throw new Error(finData.error || "Passkey verify failed");
+        window.location.href = finData.redirect_url;
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    });
+
+    document.getElementById("totp-btn")?.addEventListener("click", async () => {
+      try {
+        const res = await fetch("/oauth/consent/totp", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auth_req_id: AUTH_REQ_ID,
+            profile_id: profileSel.value,
+            code: document.getElementById("totp-input").value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Invalid TOTP");
+        window.location.href = data.redirect_url;
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    });
+
+    document.getElementById("push-btn")?.addEventListener("click", async () => {
+      try {
+        const res = await fetch("/oauth/consent/push/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            auth_req_id: AUTH_REQ_ID,
+            profile_id: profileSel.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to start push");
+        statusEl.textContent = `Enter match code ${data.match_code} in your Local RigPort Admin UI (127.0.0.1)...`;
+        const poll = setInterval(async () => {
+          const stRes = await fetch(`/oauth/consent/push/${data.push_id}/status`);
+          const stData = await stRes.json();
+          if (stData.status === "approved" && stData.redirect_url) {
+            clearInterval(poll);
+            window.location.href = stData.redirect_url;
+          } else if (stData.status === "denied") {
+            clearInterval(poll);
+            statusEl.textContent = "Authorization denied.";
+          }
+        }, 1200);
+      } catch (e) {
+        statusEl.textContent = e.message;
+      }
+    });
+  </script>
+</body>
+</html>

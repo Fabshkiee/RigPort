@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="rigport-csrf" content="__RIGPORT_CSRF__" />
+  <title>RigPort — Hub-and-Spoke MCP Control Plane</title>
+  <link rel="stylesheet" href="/admin/style.css" />
+</head>
+<body>
+  <!-- Subtle anodized surface grain filter -->
+  <svg class="grain-defs" aria-hidden="true" width="0" height="0">
+    <filter id="chassis-grain">
+      <feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch" />
+      <feColorMatrix type="saturate" values="0" />
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.035" />
+      </feComponentTransfer>
+    </filter>
+  </svg>
+
+  <div class="chassis-grain-layer" aria-hidden="true"></div>
+
+  <header class="top-rail">
+    <div class="brand-cluster">
+      <span class="lamp lamp-live" id="status-lamp" title="Hub status"></span>
+      <span class="brand-name">RigPort</span>
+      <span class="status-pill" id="status-pill">LOCALHOST</span>
+    </div>
+
+    <div class="endpoint-strip">
+      <code class="mcp-url" id="mcp-url-display" title="Public MCP Endpoint">http://127.0.0.1:3000/mcp</code>
+      <button class="btn btn-quiet" id="copy-mcp-btn" type="button">Copy /mcp</button>
+      <button class="btn btn-quiet" id="client-guide-btn" type="button">Connect Clients</button>
+    </div>
+
+    <div class="kill-cluster">
+      <button class="btn btn-kill" id="kill-switch-btn" type="button">Pause Hub</button>
+      <button class="btn btn-danger-outline" id="revoke-all-btn" type="button">Revoke All</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Bespoke SVG Hub-and-Spoke Signal Patch-Bay Centerpiece -->
+    <section class="patchbay-stage" aria-label="Signal Patch-Bay Topology">
+      <div class="patchbay-canvas-wrap">
+        <svg id="patchbay-svg" viewBox="0 0 920 210" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live MCP signal routing diagram">
+          <defs>
+            <marker id="arrow-dim" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+              <path d="M0,1 L7,4 L0,7 Z" fill="#3a414d" />
+            </marker>
+          </defs>
+          <!-- Signal Bus Lines -->
+          <path id="bus-ingress-gate" class="bus-line active" d="M 195 105 L 330 105" />
+          <path id="bus-gate-hub" class="bus-line active" d="M 485 105 L 600 105" />
+          <g id="bus-spoke-lines"></g>
+
+          <!-- Pulse Dots -->
+          <circle id="pulse-in" class="signal-pulse" r="4" cx="195" cy="105" opacity="0" />
+          <circle id="pulse-out" class="signal-pulse" r="4" cx="600" cy="105" opacity="0" />
+
+          <!-- Ingress Node -->
+          <g class="node-box" transform="translate(25, 65)">
+            <rect width="170" height="80" rx="4" />
+            <circle class="node-lamp" id="svg-ingress-lamp" cx="16" cy="20" r="4" />
+            <text x="28" y="24" class="node-title">INGRESS</text>
+            <text x="16" y="48" class="node-sub" id="svg-ingress-mode">localhost_only</text>
+            <text x="16" y="66" class="node-mono" id="svg-ingress-host">127.0.0.1:3000</text>
+          </g>
+
+          <!-- OAuth 2.1 + Factor Gate -->
+          <g class="node-box" transform="translate(330, 65)">
+            <rect width="155" height="80" rx="4" />
+            <circle class="node-lamp" id="svg-gate-lamp" cx="16" cy="20" r="4" />
+            <text x="28" y="24" class="node-title">OAUTH 2.1 GATE</text>
+            <text x="16" y="48" class="node-sub">CIMD + DCR + PKCE</text>
+            <text x="16" y="66" class="node-mono" id="svg-token-count">0 active sessions</text>
+          </g>
+
+          <!-- RigPort Core Hub -->
+          <g class="node-box node-core" transform="translate(600, 65)">
+            <rect width="120" height="80" rx="4" />
+            <circle class="node-lamp" id="svg-hub-lamp" cx="16" cy="20" r="4" />
+            <text x="28" y="24" class="node-title">MCP HUB</text>
+            <text x="16" y="48" class="node-sub" id="svg-hub-state">ARMED</text>
+            <text x="16" y="66" class="node-mono" id="svg-rss-readout">RSS -- MB</text>
+          </g>
+
+          <!-- Dynamic Spokes Column -->
+          <g id="svg-spokes-group" transform="translate(765, 22)"></g>
+        </svg>
+      </div>
+
+      <aside class="telemetry-strip">
+        <div class="meter-row">
+          <span class="meter-label">Uptime</span>
+          <span class="meter-val" id="tel-uptime">0s</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">Memory RSS</span>
+          <span class="meter-val" id="tel-rss">-- MB</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">Active Spokes</span>
+          <span class="meter-val" id="tel-spokes">0 / 0</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">RP ID</span>
+          <span class="meter-val truncate" id="tel-rpid">localhost</span>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Live Push Approval Banner (hidden unless pending) -->
+    <section id="push-alert-strip" class="push-banner hidden" aria-live="polite">
+      <div class="push-banner-head">
+        <strong>Authorization Request Pending</strong>
+        <span id="push-badge" class="badge"></span>
+      </div>
+      <div class="push-banner-body">
+        <span class="truncate" id="push-client-info"></span>
+        <span class="match-code-box">Match Code: <strong id="push-match-code">----</strong></span>
+        <select id="push-profile-select" aria-label="Permission Profile"></select>
+        <input id="push-code-input" type="text" maxlength="4" placeholder="4-digit code" />
+        <button class="btn btn-primary" id="push-approve-btn" type="button">Approve</button>
+        <button class="btn btn-danger-outline" id="push-deny-btn" type="button">Deny</button>
+      </div>
+    </section>
+
+    <!-- 5-Tab Hardware Console Navigation -->
+    <nav class="tab-bar" role="tablist">
+      <button class="tab-btn active" data-tab="ingress" role="tab">Ingress &amp; Auth</button>
+      <button class="tab-btn" data-tab="folders" role="tab">Allowed Folders</button>
+      <button class="tab-btn" data-tab="spokes" role="tab">Spokes &amp; MCPs</button>
+      <button class="tab-btn" data-tab="profiles" role="tab">Profiles &amp; Sessions</button>
+      <button class="tab-btn" data-tab="audit" role="tab">Live Audit Log</button>
+    </nav>
+
+    <!-- Tab 1: Ingress & Auth -->
+    <section class="tab-panel active" id="tab-ingress">
+      <div class="split-layout">
+        <div class="panel-block">
+          <h3>Public Ingress Mode</h3>
+          <p class="hint">Expose <code>127.0.0.1:3000</code> to cloud chatbots without buying a domain.</p>
+          <div class="form-stack">
+            <label>Mode
+              <select id="ingress-mode-select">
+                <option value="localhost_only">Localhost Only (Offline / CLI)</option>
+                <option value="tailscale_funnel">Tailscale Funnel (Permanent .ts.net)</option>
+                <option value="cloudflared_quick">Cloudflare Quick Tunnel (Zero Account)</option>
+                <option value="custom_domain">Custom HTTPS Domain / Named Tunnel</option>
+              </select>
+            </label>
+            <label id="custom-url-wrap" class="hidden">Public HTTPS Base URL
+              <input id="custom-url-input" type="url" placeholder="https://mcp.example.com" />
+            </label>
+            <label id="cf-token-wrap" class="hidden">Cloudflared Tunnel Token (optional)
+              <input id="cf-token-input" type="password" placeholder="eyJhIjoi..." />
+            </label>
+            <button class="btn btn-primary" id="save-ingress-btn" type="button">Apply Ingress Mode</button>
+          </div>
+        </div>
+
+        <div class="panel-block">
+          <h3>Authentication Factors</h3>
+          <div class="factor-section">
+            <div class="factor-head">
+              <span>Biometric Passkeys (WebAuthn)</span>
+              <button class="btn btn-quiet" id="enroll-passkey-btn" type="button">Enroll Passkey</button>
+            </div>
+            <div id="passkey-ticket-box" class="ticket-box hidden"></div>
+            <ul class="item-list" id="passkey-list"></ul>
+          </div>
+
+          <div class="factor-section">
+            <div class="factor-head">
+              <span>TOTP Authenticator (RFC 6238)</span>
+              <button class="btn btn-quiet" id="setup-totp-btn" type="button">Setup TOTP</button>
+            </div>
+            <div id="totp-qr-box" class="totp-box hidden">
+              <img id="totp-qr-img" alt="TOTP QR Code" />
+              <div class="totp-verify-row">
+                <input id="totp-code-input" type="text" maxlength="6" placeholder="6-digit code" />
+                <button class="btn btn-primary" id="confirm-totp-btn" type="button">Verify</button>
+              </div>
+            </div>
+            <ul class="item-list" id="totp-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Allowed Folders -->
+    <section class="tab-panel" id="tab-folders">
+      <div class="split-layout">
+        <div class="panel-block">
+          <div class="panel-head-row">
+            <h3>Directory Explorer</h3>
+            <select id="mount-select" aria-label="OS Mounts"></select>
+          </div>
+          <div class="breadcrumb-bar">
+            <span class="truncate" id="browse-current-path">/</span>
+            <button class="btn btn-quiet" id="browse-up-btn" type="button">Up</button>
+          </div>
+          <ul class="folder-tree" id="folder-tree-list"></ul>
+        </div>
+
+        <div class="panel-block">
+          <h3>Approved Sandbox Roots</h3>
+          <p class="hint">All reads/writes run inside <code>cap-std</code> handles with immutable denylist enforcement.</p>
+          <ul class="item-list" id="roots-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Spokes & External MCPs -->
+    <section class="tab-panel" id="tab-spokes">
+      <div class="panel-head-row">
+        <h3>MCP Spokes</h3>
+        <button class="btn btn-primary" id="toggle-add-spoke-btn" type="button">Add External MCP</button>
+      </div>
+
+      <form id="add-spoke-form" class="inline-drawer hidden">
+        <input id="new-spoke-id" type="text" placeholder="id (e.g. blender)" required />
+        <input id="new-spoke-name" type="text" placeholder="Display Name" required />
+        <select id="new-spoke-kind">
+          <option value="external_stdio">Stdio Subprocess</option>
+          <option value="external_http">Streamable HTTP</option>
+        </select>
+        <input id="new-spoke-target" type="text" placeholder="command + args (e.g. uvx blender-mcp) or https://..." required />
+        <button class="btn btn-primary" type="submit">Register Spoke</button>
+      </form>
+
+      <div class="spokes-strip-list" id="spokes-list"></div>
+    </section>
+
+    <!-- Tab 4: Permission Profiles & Sessions -->
+    <section class="tab-panel" id="tab-profiles">
+      <div class="split-layout">
+        <div class="panel-block">
+          <h3>Permission Profiles</h3>
+          <ul class="item-list" id="profiles-list"></ul>
+        </div>
+        <div class="panel-block">
+          <h3>Active Sessions &amp; OAuth Clients</h3>
+          <ul class="item-list" id="sessions-list"></ul>
+          <h4 class="subhead">Registered Clients (CIMD / DCR / Manual)</h4>
+          <ul class="item-list" id="clients-list"></ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: Live Audit Log -->
+    <section class="tab-panel" id="tab-audit">
+      <div class="panel-head-row">
+        <h3>Live Tool Execution &amp; Security Audit</h3>
+        <button class="btn btn-quiet" id="refresh-audit-btn" type="button">Refresh History</button>
+      </div>
+      <div class="audit-table-wrap">
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Spoke</th>
+              <th>Tool</th>
+              <th>Status</th>
+              <th>Latency</th>
+              <th>Detail</th>
+            </tr>
+          </thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Client Setup Modal -->
+  <div id="client-guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="panel-head-row">
+        <h3>Connect Cloud &amp; Local AI Clients</h3>
+        <button class="btn btn-quiet" id="close-guide-btn" type="button">Close</button>
+      </div>
+      <div class="guide-list">
+        <div class="guide-item">
+          <strong>Google Gemini / Claude Web / ChatGPT Connectors</strong>
+          <p>Paste your HTTPS <code>/mcp</code> URL shown in the top bar. RigPort handles OAuth 2.1, CIMD, DCR, and PKCE S256 automatically.</p>
+        </div>
+        <div class="guide-item">
+          <strong>Local CLI Tools (Gemini CLI, Claude Code, Codex CLI, Cursor)</strong>
+          <p>Use <code>http://127.0.0.1:3000/mcp</code> in Localhost mode with ephemeral-port loopback redirect support.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/admin/app.js"></script>
+</body>
+</html>
