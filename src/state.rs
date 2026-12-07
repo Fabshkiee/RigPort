@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -5,6 +6,7 @@ use std::sync::{
 };
 use std::time::Instant;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, RwLock, broadcast};
 
@@ -84,6 +86,32 @@ pub struct AuditEvent {
     pub detail: String,
 }
 
+/// Ephemeral 30s one-time ticket for enrolling a biometric Passkey on the active public origin.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyEnrollTicket {
+    pub ticket: String,
+    pub label: String,
+    pub rp_id: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Ephemeral Local Push approval request displayed in Admin UI with 4-digit match code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPushApproval {
+    pub id: String,
+    pub auth_req_id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub redirect_uri: String,
+    pub badge_label: String,
+    pub badge_verified: bool,
+    pub match_code: String,
+    pub profile_id: String,
+    pub status: String, // "pending" | "approved" | "denied"
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 /// Shared application state across both Hub (:3000) and Admin (:8080) servers.
 #[derive(Clone)]
 pub struct AppState {
@@ -99,6 +127,8 @@ pub struct AppState {
     pub sandbox: SandboxPool,
     pub spokes: SpokeManager,
     pub ingress_notify: Arc<Notify>,
+    pub passkey_tickets: Arc<RwLock<HashMap<String, PasskeyEnrollTicket>>>,
+    pub pending_pushes: Arc<RwLock<HashMap<String, PendingPushApproval>>>,
 }
 
 impl AppState {
@@ -126,6 +156,8 @@ impl AppState {
             sandbox,
             spokes,
             ingress_notify: Arc::new(Notify::new()),
+            passkey_tickets: Arc::new(RwLock::new(HashMap::new())),
+            pending_pushes: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 

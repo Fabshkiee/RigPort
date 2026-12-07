@@ -1,4 +1,7 @@
+pub mod api_audit;
+pub mod api_auth;
 pub mod api_folders;
+pub mod api_profiles;
 pub mod api_spokes;
 pub mod api_status;
 
@@ -7,7 +10,7 @@ use axum::{
     extract::State,
     middleware,
     response::Html,
-    routing::{get, patch, post},
+    routing::{delete, get, patch, post},
 };
 use serde_json::json;
 
@@ -40,6 +43,35 @@ pub fn build_admin_router(state: AppState) -> Router {
             "/api/spokes/{id}",
             patch(api_spokes::update_spoke).delete(api_spokes::delete_spoke),
         )
+        .route(
+            "/api/profiles",
+            get(api_profiles::list_profiles).post(api_profiles::create_profile),
+        )
+        .route(
+            "/api/profiles/{id}",
+            patch(api_profiles::update_profile).delete(api_profiles::delete_profile),
+        )
+        .route("/api/auth/overview", get(api_auth::get_auth_overview))
+        .route(
+            "/api/auth/passkey/ticket",
+            post(api_auth::create_passkey_ticket),
+        )
+        .route("/api/auth/passkey/{id}", delete(api_auth::delete_passkey))
+        .route("/api/auth/totp/setup", post(api_auth::setup_totp))
+        .route("/api/auth/totp/confirm", post(api_auth::confirm_totp))
+        .route("/api/auth/totp/{id}", delete(api_auth::delete_totp))
+        .route("/api/auth/push/pending", get(api_auth::list_pending_pushes))
+        .route("/api/auth/push/{id}/approve", post(api_auth::approve_push))
+        .route("/api/auth/push/{id}/deny", post(api_auth::deny_push))
+        .route("/api/auth/clients", post(api_auth::create_manual_client))
+        .route("/api/auth/clients/{id}", delete(api_auth::delete_client))
+        .route("/api/auth/tokens/{id}", delete(api_auth::revoke_token))
+        .route(
+            "/api/auth/tokens/revoke-all",
+            post(api_auth::revoke_all_tokens),
+        )
+        .route("/api/audit", get(api_audit::list_audit))
+        .route("/api/audit/stream", get(api_audit::stream_audit))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin_loopback_guard,
@@ -179,5 +211,71 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(state.sandbox.list_roots(None).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn profiles_manual_client_totp_and_audit_endpoints_work() {
+        use http_body_util::BodyExt;
+
+        let state = test_state().await;
+        let app = build_admin_router(state.clone());
+
+        // Create profile
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/profiles")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"name":"Custom","allowed_spokes":["fs"],"allowed_tools":["fs_*"],"allowed_root_ids":["*"],"allow_write":false}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Setup TOTP
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/auth/totp/setup")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"label":"Owner"}"#))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            val["qr_png_data_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+
+        // Manual client
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/auth/clients")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"client_name":"Manual Test","redirect_uris":["https://example.com/cb"],"confidential":true}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Audit query
+        let req = Request::builder()
+            .uri("/api/audit?limit=10")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }
