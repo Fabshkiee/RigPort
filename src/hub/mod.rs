@@ -9,7 +9,6 @@ use std::time::Instant;
 
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
     extract::{Request, State},
     http::{HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
@@ -95,77 +94,12 @@ pub fn build_hub_router(state: AppState) -> Router {
             get(factors::consent_push_status),
         )
         .merge(protected_mcp)
-        .layer(middleware::from_fn(hub_trace_middleware))
         .layer(middleware::from_fn_with_state(
             limiter,
             rate_limit_middleware,
         ))
         .layer(cors)
         .with_state(state)
-}
-
-fn redact_middle(s: &str) -> String {
-    if s.len() <= 14 {
-        return "***".to_string();
-    }
-    format!("{}...{}", &s[..8], &s[s.len() - 4..])
-}
-
-fn redact_json_tokens(raw: &str) -> String {
-    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return raw.to_string();
-    };
-    if let Some(obj) = val.as_object_mut() {
-        for key in ["access_token", "refresh_token"] {
-            if let Some(tok) = obj.get(key).and_then(|v| v.as_str()).map(redact_middle) {
-                obj.insert(key.to_string(), serde_json::Value::String(tok));
-            }
-        }
-    }
-    val.to_string()
-}
-
-/// Temporary verbose trace middleware for `/oauth/token` and `/mcp`.
-async fn hub_trace_middleware(req: Request, next: Next) -> Response {
-    let path = req.uri().path().to_string();
-    if path != "/oauth/token" && !path.starts_with("/mcp") {
-        return next.run(req).await;
-    }
-
-    let method = req.method().clone();
-    let req_headers: Vec<String> = req
-        .headers()
-        .iter()
-        .map(|(k, v)| {
-            let val = v.to_str().unwrap_or("<binary>");
-            if k == header::AUTHORIZATION
-                && let Some(tok) = val.strip_prefix("Bearer ")
-            {
-                format!("{k}: Bearer {}", redact_middle(tok))
-            } else {
-                format!("{k}: {val}")
-            }
-        })
-        .collect();
-
-    let resp = next.run(req).await;
-    let status = resp.status();
-    let (parts, body) = resp.into_parts();
-    let bytes = to_bytes(body, 2 * 1024 * 1024).await.unwrap_or_default();
-    let body_str = String::from_utf8_lossy(&bytes);
-    let redacted_body = redact_json_tokens(&body_str);
-
-    tracing::info!(
-        method = %method,
-        path = %path,
-        status = status.as_u16(),
-        req_headers = ?req_headers,
-        resp_content_type = ?parts.headers.get(header::CONTENT_TYPE),
-        resp_body = %redacted_body,
-        "hub_trace"
-    );
-
-    Response::from_parts(parts, Body::from(bytes))
 }
 
 async fn mcp_probe_and_log_middleware(mut req: Request, next: Next) -> Response {
