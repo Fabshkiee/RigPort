@@ -1,0 +1,93 @@
+[package]
+name = "rigport"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+description = "Self-hosted Rust Hub-and-Spoke MCP Gateway with OAuth 2.1, Biometric Passkeys, and Sandboxed OS Spokes"
+
+[[bin]]
+name = "rigport"
+path = "src/main.rs"
+
+[dependencies]
+# Async Runtime & HTTP (Server + Outbound HTTPS Client for CIMD fetching)
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+axum = { version = "0.8", features = ["macros", "ws"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tower = { version = "0.5", features = ["util", "limit"] }
+tower-http = { version = "0.6", features = ["limit", "trace", "cors", "set-header"] }
+rust-embed = "8"
+mime_guess = "2"
+
+# Official Rust MCP SDK (MCP 2026-07-28 compliant)
+rmcp = { version = "3.8", features = [
+  "server",
+  "client",
+  "macros",
+  "transport-streamable-http-server",
+  "transport-streamable-http-client-reqwest",
+  "transport-child-process",
+  "transport-io",
+] }
+schemars = "1"
+
+# Auth, Passkeys, TOTP & Crypto
+webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation"] }
+webauthn-rs-proto = "0.6.2"
+totp-rs = { version = "5", features = ["qr", "gen_secret", "otpauth"] }
+sha2 = "0.10"
+rand = "0.9"
+base64 = "0.22"
+subtle = "2.6"
+url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Sandboxing, Filesystem & Search
+# SECURITY NOTE: Ensure cap-std >= 4.0.3 AND sanitize trailing slashes (RUSTSEC-2026-0482)
+cap-std = "4"
+ignore = "0.4"
+similar = "2"
+which = "7"
+unicode-normalization = "0.1"
+
+# Cross-OS System Spokes
+sysinfo = "0.33"
+arboard = { version = "3", default-features = true }
+open = "5"
+directories = "6"
+
+# Persistence, Serialization & Observability
+rusqlite = { version = "0.37", features = ["bundled"] }
+tokio-rusqlite = { version = "0.6.1", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+thiserror = "2"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
+  "Win32_Security",
+] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.29", features = ["process", "signal", "fs"] }
+
+[dev-dependencies]
+tempfile = "3"
+http-body-util = "0.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"
