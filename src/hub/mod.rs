@@ -32,7 +32,7 @@ pub fn build_hub_router(state: AppState) -> Router {
     let mcp_service = StreamableHttpService::new(
         move || Ok(RigPortMcpServer::new(state_mcp.clone())),
         Arc::new(LocalSessionManager::default()),
-        StreamableHttpServerConfig::default(),
+        StreamableHttpServerConfig::default().disable_allowed_hosts(),
     );
 
     let protected_mcp =
