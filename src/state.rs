@@ -95,6 +95,22 @@ pub struct PasskeyEnrollTicket {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Ephemeral OAuth 2.1 authorization request session bound to the consent screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingAuthSession {
+    pub auth_req_id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub redirect_uri: String,
+    pub state: Option<String>,
+    pub code_challenge: String,
+    pub scope: String,
+    pub resource: Option<String>,
+    pub badge_label: String,
+    pub badge_verified: bool,
+    pub expires_at: DateTime<Utc>,
+}
+
 /// Ephemeral Local Push approval request displayed in Admin UI with 4-digit match code.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingPushApproval {
@@ -129,6 +145,7 @@ pub struct AppState {
     pub ingress_notify: Arc<Notify>,
     pub passkey_tickets: Arc<RwLock<HashMap<String, PasskeyEnrollTicket>>>,
     pub pending_pushes: Arc<RwLock<HashMap<String, PendingPushApproval>>>,
+    pub pending_auth_sessions: Arc<RwLock<HashMap<String, PendingAuthSession>>>,
 }
 
 impl AppState {
@@ -158,6 +175,7 @@ impl AppState {
             ingress_notify: Arc::new(Notify::new()),
             passkey_tickets: Arc::new(RwLock::new(HashMap::new())),
             pending_pushes: Arc::new(RwLock::new(HashMap::new())),
+            pending_auth_sessions: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
