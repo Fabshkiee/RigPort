@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -5,7 +6,11 @@ use std::sync::{
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::{RwLock, broadcast};
+use tokio::sync::{Notify, RwLock, broadcast};
+
+use crate::db::Database;
+use crate::security::sandbox::SandboxPool;
+use crate::spokes::SpokeManager;
 
 /// Supported ingress modes for exposing the public MCP hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -85,23 +90,42 @@ pub struct AppState {
     pub hub_port: u16,
     pub admin_port: u16,
     pub csrf_token: String,
+    pub data_dir: PathBuf,
     pub started_at: Instant,
     pub kill_switch: Arc<AtomicBool>,
     pub public_endpoint: Arc<RwLock<PublicEndpointState>>,
     pub audit_tx: broadcast::Sender<AuditEvent>,
+    pub db: Database,
+    pub sandbox: SandboxPool,
+    pub spokes: SpokeManager,
+    pub ingress_notify: Arc<Notify>,
 }
 
 impl AppState {
-    pub fn new(hub_port: u16, admin_port: u16, csrf_token: String) -> Self {
-        let (audit_tx, _) = broadcast::channel(512);
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        hub_port: u16,
+        admin_port: u16,
+        csrf_token: String,
+        data_dir: PathBuf,
+        db: Database,
+        sandbox: SandboxPool,
+        spokes: SpokeManager,
+        audit_tx: broadcast::Sender<AuditEvent>,
+    ) -> Self {
         Self {
             hub_port,
             admin_port,
             csrf_token,
+            data_dir,
             started_at: Instant::now(),
             kill_switch: Arc::new(AtomicBool::new(false)),
             public_endpoint: Arc::new(RwLock::new(PublicEndpointState::localhost(hub_port))),
             audit_tx,
+            db,
+            sandbox,
+            spokes,
+            ingress_notify: Arc::new(Notify::new()),
         }
     }
 
@@ -118,9 +142,22 @@ impl AppState {
 mod tests {
     use super::*;
 
-    #[test]
-    fn kill_switch_toggles_cleanly() {
-        let state = AppState::new(3000, 8080, "test-csrf".to_string());
+    #[tokio::test]
+    async fn kill_switch_toggles_cleanly() {
+        let db = Database::open_in_memory().await.unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let spokes = SpokeManager::new(db.clone(), tx.clone());
+        let sandbox = SandboxPool::new(None);
+        let state = AppState::new(
+            3000,
+            8080,
+            "test-csrf".to_string(),
+            PathBuf::from("."),
+            db,
+            sandbox,
+            spokes,
+            tx,
+        );
         assert!(!state.is_kill_switch_active());
         state.set_kill_switch(true);
         assert!(state.is_kill_switch_active());

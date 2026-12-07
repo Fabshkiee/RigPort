@@ -1,4 +1,14 @@
-use axum::{Json, Router, extract::State, middleware, response::Html, routing::get};
+pub mod api_folders;
+pub mod api_spokes;
+pub mod api_status;
+
+use axum::{
+    Json, Router,
+    extract::State,
+    middleware,
+    response::Html,
+    routing::{get, patch, post},
+};
 use serde_json::json;
 
 use crate::security::loopback_guard::admin_loopback_guard;
@@ -9,6 +19,27 @@ pub fn build_admin_router(state: AppState) -> Router {
     Router::new()
         .route("/", get(admin_index_stub))
         .route("/api/ping", get(api_ping))
+        .route("/api/status", get(api_status::get_status))
+        .route("/api/kill-switch", post(api_status::post_kill_switch))
+        .route("/api/ingress", post(api_status::post_ingress))
+        .route("/api/fs/mounts", get(api_folders::get_mounts))
+        .route("/api/fs/browse", get(api_folders::get_browse))
+        .route(
+            "/api/roots",
+            get(api_folders::list_roots).post(api_folders::create_root),
+        )
+        .route(
+            "/api/roots/{id}",
+            patch(api_folders::update_root).delete(api_folders::delete_root),
+        )
+        .route(
+            "/api/spokes",
+            get(api_spokes::list_spokes).post(api_spokes::create_spoke),
+        )
+        .route(
+            "/api/spokes/{id}",
+            patch(api_spokes::update_spoke).delete(api_spokes::delete_spoke),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin_loopback_guard,
@@ -30,31 +61,55 @@ async fn api_ping() -> Json<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
+    use crate::security::sandbox::SandboxPool;
+    use crate::spokes::SpokeManager;
     use axum::{
         body::Body,
         http::{Request, StatusCode, header},
     };
+    use std::path::PathBuf;
+    use tokio::sync::broadcast;
     use tower::ServiceExt;
 
-    fn test_state() -> AppState {
-        AppState::new(3000, 8080, "boot-csrf-secret".to_string())
+    async fn test_state() -> AppState {
+        let db = Database::open_in_memory().await.unwrap();
+        let (tx, _) = broadcast::channel(16);
+        let spokes = SpokeManager::new(db.clone(), tx.clone());
+        let sandbox = SandboxPool::new(None);
+        AppState::new(
+            3000,
+            8080,
+            "boot-csrf-secret".to_string(),
+            PathBuf::from("."),
+            db,
+            sandbox,
+            spokes,
+            tx,
+        )
+    }
+
+    fn test_tempdir() -> tempfile::TempDir {
+        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp");
+        std::fs::create_dir_all(&base).unwrap();
+        tempfile::tempdir_in(base).unwrap()
     }
 
     #[tokio::test]
     async fn blocks_dns_rebinding_cross_site_origin_and_missing_csrf() {
-        let app = build_admin_router(test_state());
+        let app = build_admin_router(test_state().await);
 
-        // Host: evil.com -> 403
         let req = Request::builder()
             .uri("/api/ping")
             .header(header::HOST, "evil.com:8080")
             .header("x-rigport-csrf", "boot-csrf-secret")
             .body(Body::empty())
             .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
 
-        // Cross-site Origin -> 403
         let req = Request::builder()
             .uri("/api/ping")
             .header(header::HOST, "127.0.0.1:8080")
@@ -62,26 +117,67 @@ mod tests {
             .header("x-rigport-csrf", "boot-csrf-secret")
             .body(Body::empty())
             .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
 
-        // Missing CSRF -> 403
         let req = Request::builder()
             .uri("/api/ping")
             .header(header::HOST, "127.0.0.1:8080")
             .body(Body::empty())
             .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
 
-        // Valid loopback Host + CSRF -> 200
         let req = Request::builder()
             .uri("/api/ping")
             .header(header::HOST, "127.0.0.1:8080")
             .header("x-rigport-csrf", "boot-csrf-secret")
             .body(Body::empty())
             .unwrap();
+        assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn rejects_denied_os_roots_and_accepts_valid_workspace_root() {
+        let state = test_state().await;
+        let app = build_admin_router(state.clone());
+
+        // Attempting to add /etc must return 403 Forbidden
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/roots")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                r#"{"alias":"etc","path":"/etc","read_only":true}"#,
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Adding a valid workspace directory succeeds and activates in SandboxPool
+        let tmp = test_tempdir();
+        let body = json!({
+            "alias": "proj",
+            "path": tmp.path().to_string_lossy(),
+            "read_only": false
+        })
+        .to_string();
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/roots")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header("x-rigport-csrf", "boot-csrf-secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(state.sandbox.list_roots(None).await.len(), 1);
     }
 }

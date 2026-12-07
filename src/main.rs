@@ -4,7 +4,13 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
+use directories::ProjectDirs;
+use rigport::db::Database;
+use rigport::security::crypto::random_token_b64url;
+use rigport::security::sandbox::SandboxPool;
+use rigport::spokes::SpokeManager;
 use rigport::state::AppState;
+use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -35,6 +41,12 @@ struct Cli {
     public_url: Option<String>,
 }
 
+fn default_data_dir() -> PathBuf {
+    ProjectDirs::from("io", "rigport", "RigPort")
+        .map(|d| d.data_dir().to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("./data"))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
@@ -44,11 +56,25 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
+    let db_path = data_dir.join("rigport.db");
+    let db = Database::open(&db_path).await?;
+    let (audit_tx, _) = broadcast::channel(512);
+    let sandbox = SandboxPool::new(Some(data_dir.clone()));
+    let spokes = SpokeManager::new(db.clone(), audit_tx.clone());
+    let csrf_token = random_token_b64url(32);
+
     let _state = AppState::new(
         cli.hub_port,
         cli.admin_port,
-        uuid::Uuid::new_v4().to_string(),
+        csrf_token,
+        data_dir,
+        db,
+        sandbox,
+        spokes,
+        audit_tx,
     );
+
     tracing::info!(
         hub_port = cli.hub_port,
         admin_port = cli.admin_port,
