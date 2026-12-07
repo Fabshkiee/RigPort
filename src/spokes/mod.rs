@@ -1,5 +1,6 @@
 pub mod dev_spoke;
 pub mod fs_spoke;
+pub mod sys_spoke;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
