@@ -36,7 +36,7 @@ fn set_private_permissions(path: &Path, _is_dir: bool) -> AppResult<()> {
         PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_DESCRIPTOR, SetFileSecurityW,
         SetSecurityDescriptorDacl,
     };
-    use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 
     let wide: Vec<u16> = path
         .as_os_str()
