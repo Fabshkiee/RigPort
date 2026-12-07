@@ -125,11 +125,14 @@ const RUST_INT_FORMATS: &[&str] = &[
 ];
 
 /// Normalizes a JSON Schema object for Gemini's OpenAPI/FunctionDeclaration validator:
-/// - Removes `$schema`, `$defs`, `definitions`
+/// - Removes `$schema`, `$defs`, `definitions`, `additionalProperties`, `examples`, `title`
 /// - Recursively inlines `$ref` pointers
+/// - Converts `const` to single-value `enum` (with inferred `type` if absent)
 /// - Flattens nullable `type` arrays (`["string", "null"]` -> `"string"`)
 /// - Flattens 2-element `anyOf` / `oneOf` with a `{"type": "null"}` branch
-/// - Strips Rust-specific integer `format` values
+/// - Strips Rust-specific integer `format` values and `> 1_000_000` / auto `0` numeric bounds
+/// - Strips null `default` values
+/// - Ensures root schema always has `"type": "object"` and `"properties": {...}`
 pub fn sanitize_schema_for_gemini(schema: &Map<String, Value>) -> Map<String, Value> {
     let mut defs = Map::new();
     if let Some(Value::Object(d)) = schema.get("$defs") {
@@ -144,16 +147,53 @@ pub fn sanitize_schema_for_gemini(schema: &Map<String, Value>) -> Map<String, Va
     }
 
     let mut visited = HashSet::new();
-    match sanitize_value(&Value::Object(schema.clone()), &defs, &mut visited) {
+    let mut root = match sanitize_value(&Value::Object(schema.clone()), &defs, &mut visited) {
         Value::Object(map) => map,
         _ => Map::new(),
+    };
+
+    root.entry("type".to_string())
+        .or_insert_with(|| Value::String("object".to_string()));
+    if !matches!(root.get("properties"), Some(Value::Object(_))) {
+        root.insert("properties".to_string(), Value::Object(Map::new()));
     }
+    root
 }
 
 fn is_null_branch(v: &Value) -> bool {
     match v {
         Value::Object(m) => m.get("type").and_then(|t| t.as_str()) == Some("null"),
         _ => false,
+    }
+}
+
+fn is_disallowed_numeric_bound(v: &Value) -> bool {
+    if let Some(u) = v.as_u64() {
+        return u == 0 || u >= 1_000_000;
+    }
+    if let Some(i) = v.as_i64() {
+        return i == 0 || i.unsigned_abs() >= 1_000_000;
+    }
+    if let Some(f) = v.as_f64() {
+        return !f.is_finite() || f == 0.0 || f.abs() >= 1_000_000.0;
+    }
+    true
+}
+
+fn infer_json_type(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::String(_) => Some("string"),
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(n) => {
+            if n.is_i64() || n.is_u64() {
+                Some("integer")
+            } else {
+                Some("number")
+            }
+        }
+        Value::Array(_) => Some("array"),
+        Value::Object(_) => Some("object"),
+        Value::Null => None,
     }
 }
 
@@ -180,7 +220,17 @@ fn sanitize_value(val: &Value, defs: &Map<String, Value>, visited: &mut HashSet<
                     if let Value::Object(ref mut inlined_map) = inlined {
                         // Preserve sibling annotations (like description) from the ref site
                         for (k, v) in orig {
-                            if k != "$ref" && !inlined_map.contains_key(k) {
+                            if !matches!(
+                                k.as_str(),
+                                "$ref"
+                                    | "$schema"
+                                    | "$defs"
+                                    | "definitions"
+                                    | "additionalProperties"
+                                    | "examples"
+                                    | "title"
+                            ) && !inlined_map.contains_key(k)
+                            {
                                 inlined_map.insert(k.clone(), sanitize_value(v, defs, visited));
                             }
                         }
@@ -191,7 +241,42 @@ fn sanitize_value(val: &Value, defs: &Map<String, Value>, visited: &mut HashSet<
 
             let mut out = Map::new();
             for (k, v) in orig {
-                if matches!(k.as_str(), "$schema" | "$defs" | "definitions" | "$ref") {
+                if matches!(
+                    k.as_str(),
+                    "$schema"
+                        | "$defs"
+                        | "definitions"
+                        | "$ref"
+                        | "additionalProperties"
+                        | "examples"
+                        | "title"
+                ) {
+                    continue;
+                }
+
+                // Strip null `default`
+                if k == "default" && v.is_null() {
+                    continue;
+                }
+
+                // Convert `const` to single-element `enum`
+                if k == "const" {
+                    out.insert("enum".to_string(), Value::Array(vec![v.clone()]));
+                    if !orig.contains_key("type")
+                        && !out.contains_key("type")
+                        && let Some(inferred) = infer_json_type(v)
+                    {
+                        out.insert("type".to_string(), Value::String(inferred.to_string()));
+                    }
+                    continue;
+                }
+
+                // Strip auto-generated / >32-bit numeric bounds
+                if matches!(
+                    k.as_str(),
+                    "minimum" | "maximum" | "exclusiveMinimum" | "exclusiveMaximum"
+                ) && is_disallowed_numeric_bound(v)
+                {
                     continue;
                 }
 
@@ -261,15 +346,23 @@ mod tests {
     fn assert_gemini_clean(v: &Value) {
         match v {
             Value::Object(map) => {
-                assert!(!map.contains_key("$schema"), "found $schema in {map:?}");
-                assert!(!map.contains_key("$ref"), "found $ref in {map:?}");
-                assert!(!map.contains_key("$defs"), "found $defs in {map:?}");
-                assert!(
-                    !map.contains_key("definitions"),
-                    "found definitions in {map:?}"
-                );
-                assert!(!map.contains_key("anyOf"), "found anyOf in {map:?}");
-                assert!(!map.contains_key("oneOf"), "found oneOf in {map:?}");
+                for forbidden in [
+                    "$schema",
+                    "$ref",
+                    "$defs",
+                    "definitions",
+                    "additionalProperties",
+                    "const",
+                    "anyOf",
+                    "oneOf",
+                    "examples",
+                    "title",
+                ] {
+                    assert!(
+                        !map.contains_key(forbidden),
+                        "found forbidden key '{forbidden}' in {map:?}"
+                    );
+                }
                 if let Some(t) = map.get("type") {
                     assert!(!t.is_array(), "found array-typed 'type' in {map:?}");
                 }
@@ -286,6 +379,17 @@ mod tests {
             Value::Array(arr) => {
                 for child in arr {
                     assert_gemini_clean(child);
+                }
+            }
+            Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    assert!(u <= i32::MAX as u64, "found numeric value > i32::MAX: {u}");
+                }
+                if let Some(i) = n.as_i64() {
+                    assert!(
+                        i <= i32::MAX as i64 && i >= i32::MIN as i64,
+                        "found numeric value outside i32 range: {i}"
+                    );
                 }
             }
             _ => {}
