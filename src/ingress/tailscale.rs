@@ -37,10 +37,22 @@ pub async fn detect_and_start_funnel(hub_port: u16) -> AppResult<PublicEndpointS
     }
 
     let fqdn = parse_tailscale_dns_name(&String::from_utf8_lossy(&out.stdout))?;
-    let _ = Command::new("tailscale")
+    let funnel = Command::new("tailscale")
         .args(["funnel", "--bg", &hub_port.to_string()])
         .output()
-        .await;
+        .await
+        .map_err(|e| AppError::Internal(format!("failed to run tailscale funnel: {e}")))?;
+    if !funnel.status.success() {
+        let stderr = String::from_utf8_lossy(&funnel.stderr);
+        return Err(AppError::Internal(format!(
+            "tailscale funnel failed: {}",
+            if stderr.trim().is_empty() {
+                "unknown error"
+            } else {
+                stderr.trim()
+            }
+        )));
+    }
 
     Ok(PublicEndpointState {
         mode: IngressMode::TailscaleFunnel,
