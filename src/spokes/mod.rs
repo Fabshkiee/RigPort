@@ -1,4 +1,6 @@
+pub mod blender_preset;
 pub mod dev_spoke;
+pub mod external_bridge;
 pub mod fs_spoke;
 pub mod sys_spoke;
 
