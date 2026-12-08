@@ -29,7 +29,7 @@ fn set_private_permissions(path: &Path, is_dir: bool) -> AppResult<()> {
 }
 
 #[cfg(windows)]
-fn set_private_permissions(path: &Path, _is_dir: bool) -> AppResult<()> {
+fn set_private_permissions(path: &Path, is_dir: bool) -> AppResult<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::{
         ACL, DACL_SECURITY_INFORMATION, InitializeSecurityDescriptor,
