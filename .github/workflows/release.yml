@@ -55,6 +55,9 @@ jobs:
           sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu libxcb-shape0-dev libxcb-xfixes0-dev
 
       - name: Build release binary
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package artifact (Unix)
@@ -62,7 +65,9 @@ jobs:
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/rigport dist/rigport
-          tar -C dist -czf rigport-${{ github.ref_name }}-${{ matrix.target }}.tar.gz rigport
+          ARCHIVE="rigport-${{ github.ref_name }}-${{ matrix.target }}.tar.gz"
+          tar -C dist -czf "$ARCHIVE" rigport
+          shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
 
       - name: Package artifact (Windows)
         if: runner.os == 'Windows'
@@ -70,11 +75,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/${{ matrix.target }}/release/rigport.exe dist/rigport.exe
-          Compress-Archive -Path dist/rigport.exe -DestinationPath rigport-${{ github.ref_name }}-${{ matrix.target }}.zip
+          $archive = "rigport-${{ github.ref_name }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path dist/rigport.exe -DestinationPath $archive
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
+          "$hash  $archive" | Out-File -Encoding ascii "$archive.sha256"
 
       - name: Upload release asset
         uses: softprops/action-gh-release@v2
         with:
           files: |
             rigport-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
+            rigport-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256
             rigport-${{ github.ref_name }}-${{ matrix.target }}.zip
+            rigport-${{ github.ref_name }}-${{ matrix.target }}.zip.sha256

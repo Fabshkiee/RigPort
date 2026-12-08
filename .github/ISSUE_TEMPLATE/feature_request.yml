@@ -1,0 +1,36 @@
+name: Feature Request
+description: Propose a new spoke, ingress mode, or improvement for RigPort
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or limitation are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the feature, spoke, or configuration change you would like.
+    validations:
+      required: true
+
+  - type: textarea
+    id: security
+    attributes:
+      label: Security & Sandboxing Considerations
+      description: How should this feature enforce least privilege, sandboxing, or consent?
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false
