@@ -12,8 +12,33 @@ use crate::spokes::{
 };
 
 const ALLOWED_BINARIES: &[&str] = &[
-    "git", "cargo", "rustc", "npm", "pnpm", "yarn", "node", "python", "python3", "pytest", "uv",
-    "go", "make", "cmake", "rg", "fd", "ls", "cat", "head", "tail", "wc", "grep", "find",
+    "git",
+    "cargo",
+    "rustc",
+    "npm",
+    "npx",
+    "pnpm",
+    "yarn",
+    "node",
+    "netlify",
+    "pwsh",
+    "powershell",
+    "python",
+    "python3",
+    "pytest",
+    "uv",
+    "go",
+    "make",
+    "cmake",
+    "rg",
+    "fd",
+    "ls",
+    "cat",
+    "head",
+    "tail",
+    "wc",
+    "grep",
+    "find",
 ];
 
 const SAFE_ENV_VARS: &[&str] = &[
@@ -175,9 +200,17 @@ pub fn validate_program(program: &str) -> AppResult<()> {
             "program must be a bare binary name without path separators".into(),
         ));
     }
-    if !ALLOWED_BINARIES.contains(&program) {
+    let in_extra = std::env::var("RIGPORT_EXTRA_BINARIES")
+        .ok()
+        .is_some_and(|list| {
+            list.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .any(|s| s.eq_ignore_ascii_case(program))
+        });
+    if !ALLOWED_BINARIES.contains(&program) && !in_extra {
         return Err(AppError::Forbidden(format!(
-            "program '{program}' is not in the dev_exec binary allowlist"
+            "program '{program}' is not in the dev_exec binary allowlist (add via RIGPORT_EXTRA_BINARIES)"
         )));
     }
     Ok(())
