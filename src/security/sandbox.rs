@@ -72,6 +72,20 @@ impl SandboxPool {
         read_only: bool,
         enabled: bool,
     ) -> AppResult<SandboxRootInfo> {
+        self.upsert_root_with_override(id, alias, raw_path, read_only, enabled, false)
+            .await
+    }
+
+    /// Same as `upsert_root`, with optional `allow_override` for parent directories of `rigport_data_dir`.
+    pub async fn upsert_root_with_override(
+        &self,
+        id: String,
+        alias: String,
+        raw_path: &Path,
+        read_only: bool,
+        enabled: bool,
+        allow_override: bool,
+    ) -> AppResult<SandboxRootInfo> {
         let canon = std::fs::canonicalize(raw_path).map_err(|e| {
             AppError::BadRequest(format!(
                 "cannot canonicalize root '{}': {e}",
@@ -85,7 +99,11 @@ impl SandboxPool {
             ));
         }
 
-        if let Some(reason) = denylist::is_denied_root(&canon, self.rigport_data_dir.as_deref()) {
+        if let Some(reason) = denylist::is_denied_root_with_override(
+            &canon,
+            self.rigport_data_dir.as_deref(),
+            allow_override,
+        ) {
             return Err(AppError::Forbidden(format!(
                 "root '{}' is blocked by immutable denylist: {reason}",
                 canon.display()

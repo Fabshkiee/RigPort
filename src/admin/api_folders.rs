@@ -52,6 +52,8 @@ pub struct CreateRootPayload {
     pub path: String,
     #[serde(default = "default_true")]
     pub read_only: bool,
+    #[serde(default)]
+    pub allow_override: bool,
 }
 
 fn default_true() -> bool {
@@ -72,7 +74,14 @@ pub async fn create_root(
     // Validates against immutable denylist (returns 403 Forbidden if blocked) and opens cap-std Dir.
     let info = state
         .sandbox
-        .upsert_root(id.clone(), alias.clone(), &raw_path, body.read_only, true)
+        .upsert_root_with_override(
+            id.clone(),
+            alias.clone(),
+            &raw_path,
+            body.read_only,
+            true,
+            body.allow_override,
+        )
         .await?;
 
     let record = AllowedRootRecord {

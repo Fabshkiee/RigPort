@@ -413,9 +413,7 @@ function renderFolderList() {
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       <span class="truncate">${escapeHtml(f.name)}</span>
     `;
-    if (!f.denied) {
-      btn.addEventListener("click", () => browsePath(f.path));
-    }
+    btn.addEventListener("click", () => browsePath(f.path));
     li.appendChild(btn);
 
     const actions = document.createElement("div");
@@ -425,7 +423,15 @@ function renderFolderList() {
       badge.className = "pill pill-danger";
       badge.textContent = "System Protected";
       badge.title = f.deny_reason || "Blocked by immutable denylist";
-      actions.appendChild(badge);
+
+      const overrideBtn = document.createElement("button");
+      overrideBtn.type = "button";
+      overrideBtn.className = "btn btn-ghost btn-sm";
+      overrideBtn.textContent = "Override R/O";
+      overrideBtn.title = "Allow read-only access (keeps RigPort data dir protected)";
+      overrideBtn.addEventListener("click", () => addRoot(f.name, f.path, true, true));
+
+      actions.append(badge, overrideBtn);
     } else {
       const roBtn = document.createElement("button");
       roBtn.type = "button";
@@ -446,11 +452,11 @@ function renderFolderList() {
   });
 }
 
-async function addRoot(alias, path, readOnly) {
+async function addRoot(alias, path, readOnly, allowOverride = false) {
   try {
     await api("/api/roots", {
       method: "POST",
-      body: JSON.stringify({ alias, path, read_only: readOnly }),
+      body: JSON.stringify({ alias, path, read_only: readOnly, allow_override: allowOverride }),
     });
     await refreshRoots();
     toast(`Added "${alias}" (${readOnly ? "Read-Only" : "Read & Write"})`);

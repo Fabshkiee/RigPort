@@ -165,12 +165,23 @@ pub fn is_denied_relative_path(rel: &Path) -> Option<&'static str> {
 /// Checks whether a canonicalized candidate root path is blocked by the immutable OS denylist
 /// or overlaps with RigPort's own data directory.
 pub fn is_denied_root(canon_path: &Path, rigport_data_dir: Option<&Path>) -> Option<&'static str> {
-    is_denied_root_for_os(
+    is_denied_root_with_override(canon_path, rigport_data_dir, false)
+}
+
+/// Same as `is_denied_root`, but when `allow_override` is `true`, parent directories of
+/// `rigport_data_dir` (such as `C:\Users`) are permitted while `rigport_data_dir` itself remains blocked.
+pub fn is_denied_root_with_override(
+    canon_path: &Path,
+    rigport_data_dir: Option<&Path>,
+    allow_override: bool,
+) -> Option<&'static str> {
+    is_denied_root_for_os_with_override(
         &canon_path.to_string_lossy(),
         rigport_data_dir
             .map(|p| p.to_string_lossy().into_owned())
             .as_deref(),
         TargetOs::current(),
+        allow_override,
     )
 }
 
@@ -179,6 +190,15 @@ pub fn is_denied_root_for_os(
     raw_path: &str,
     rigport_data_dir: Option<&str>,
     os: TargetOs,
+) -> Option<&'static str> {
+    is_denied_root_for_os_with_override(raw_path, rigport_data_dir, os, false)
+}
+
+fn is_denied_root_for_os_with_override(
+    raw_path: &str,
+    rigport_data_dir: Option<&str>,
+    os: TargetOs,
+    allow_override: bool,
 ) -> Option<&'static str> {
     let norm = match normalize_for_denylist(raw_path, os) {
         Ok(n) => n,
@@ -195,7 +215,7 @@ pub fn is_denied_root_for_os(
         let data_trimmed = data_norm.trim_end_matches('/');
         if !data_trimmed.is_empty()
             && (path_is_equal_or_under(trimmed, data_trimmed)
-                || path_is_equal_or_under(data_trimmed, trimmed))
+                || (!allow_override && path_is_equal_or_under(data_trimmed, trimmed)))
         {
             return Some("RigPort data directory cannot be exposed");
         }
