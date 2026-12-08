@@ -11,24 +11,37 @@ $maxSlots = 5
 if ($env:RIGPORT_PREVIEW_URL) {
     $baseUrl = $env:RIGPORT_PREVIEW_URL.TrimEnd('/')
 } else {
-    $tsDns = $null
-    $tsCandidates = @(
-        "tailscale",
-        "$env:USERPROFILE\scoop\shims\tailscale.exe",
-        "C:\Program Files\Tailscale\tailscale.exe"
-    )
-    foreach ($tsBin in $tsCandidates) {
-        try {
-            $tsJson = & $tsBin status --json 2>$null | ConvertFrom-Json
-            if ($tsJson.Self.DNSName) {
-                $tsDns = $tsJson.Self.DNSName.TrimEnd('.')
-                break
-            }
-        } catch {}
+    $baseUrl = $null
+    # 1. Try RigPort's own local Admin API (always knows the active Tailscale Funnel URL)
+    try {
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/status" -TimeoutSec 2 -ErrorAction Stop
+        $pub = $status.public_url
+        if (-not $pub -and $status.endpoint) { $pub = $status.endpoint.base_url }
+        if ($pub -and $pub -match '^https://') {
+            $baseUrl = ($pub.TrimEnd('/') -replace '/mcp$', '') + "/preview"
+        }
+    } catch {}
+
+    # 2. Fallback: query Tailscale CLI directly
+    if (-not $baseUrl) {
+        $tsCandidates = @(
+            "tailscale",
+            "$env:USERPROFILE\scoop\shims\tailscale.exe",
+            "$env:USERPROFILE\scoop\apps\tailscale\current\tailscale.exe",
+            "C:\Program Files\Tailscale\tailscale.exe"
+        )
+        foreach ($tsBin in $tsCandidates) {
+            try {
+                $tsJson = & $tsBin status --json 2>$null | ConvertFrom-Json
+                if ($tsJson.Self.DNSName) {
+                    $baseUrl = "https://$($tsJson.Self.DNSName.TrimEnd('.'))/preview"
+                    break
+                }
+            } catch {}
+        }
     }
-    if ($tsDns) {
-        $baseUrl = "https://$tsDns/preview"
-    } else {
+
+    if (-not $baseUrl) {
         $baseUrl = "http://127.0.0.1:8080/preview"
     }
 }

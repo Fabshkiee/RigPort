@@ -366,10 +366,9 @@ try {
                         (BASE64.encode(&bytes), mime_type)
                     };
                     Ok(json!({
-                        "__rigport_image": {
-                            "data": final_data,
-                            "mime_type": final_mime
-                        }
+                        "path": path,
+                        "mime_type": final_mime,
+                        "base64": final_data
                     }))
                 }
                 "fs_search" => {
