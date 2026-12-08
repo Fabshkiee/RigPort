@@ -1,12 +1,13 @@
 use std::path::Path;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ignore::WalkBuilder;
 use serde_json::{Map, Value, json};
 use similar::TextDiff;
 
 use crate::error::{AppError, AppResult};
 use crate::platform::denylist;
-use crate::security::sandbox::SandboxPool;
+use crate::security::sandbox::{SandboxPool, sanitize_relative_path};
 use crate::spokes::{
     BoxFuture, ExecutionContext, Spoke, SpokeToolSpec, ToolSafetyHints, schema_from_value,
 };
@@ -212,6 +213,27 @@ impl Spoke for FsSpoke {
                     open_world_hint: false,
                 },
             },
+            SpokeToolSpec {
+                spoke_id: "fs".into(),
+                name: "fs_read_image".into(),
+                description: "Reads an image file (PNG/JPG/WebP/GIF, max 8MB) from an allowed folder and returns it inline in chat. Use this by default when the user asks to see an image; if the user specifically asks for a link or a full-res/desktop preview, run scripts/preview.ps1 instead."
+                    .into(),
+                input_schema: schema_from_value(json!({
+                    "type": "object",
+                    "properties": {
+                        "root": { "type": "string", "description": "Allowed root ID or alias." },
+                        "path": { "type": "string", "description": "Relative image file path inside root." }
+                    },
+                    "required": ["root", "path"]
+                })),
+                hints: ToolSafetyHints {
+                    title: "Read Image Inline".into(),
+                    read_only_hint: true,
+                    destructive_hint: false,
+                    idempotent_hint: true,
+                    open_world_hint: false,
+                },
+            },
         ]
     }
 
@@ -256,6 +278,49 @@ impl Spoke for FsSpoke {
                         .read_file_paginated(root, path, start, limit, filter)
                         .await?;
                     Ok(serde_json::to_value(res).map_err(|e| AppError::Internal(e.to_string()))?)
+                }
+                "fs_read_image" => {
+                    let root = Self::req_str(&args, "root")?;
+                    let path = Self::req_str(&args, "path")?;
+                    let rel = sanitize_relative_path(path, false)?;
+                    if let Some(reason) = denylist::is_denied_relative_path(&rel) {
+                        return Err(AppError::Forbidden(format!("path blocked: {reason}")));
+                    }
+                    let canon = self.sandbox.root_canonical_path(root, filter).await?;
+                    let full = canon.join(&rel);
+                    let ext = full
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|s| s.to_lowercase())
+                        .unwrap_or_default();
+                    let mime_type = match ext.as_str() {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "webp" => "image/webp",
+                        "gif" => "image/gif",
+                        _ => {
+                            return Err(AppError::BadRequest(format!(
+                                "unsupported image extension '.{ext}' (allowed: png, jpg, jpeg, webp, gif)"
+                            )));
+                        }
+                    };
+                    let bytes = tokio::fs::read(&full).await.map_err(|e| {
+                        AppError::BadRequest(format!("failed to read image '{}': {e}", path))
+                    })?;
+                    const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+                    if bytes.len() > MAX_IMAGE_BYTES {
+                        return Err(AppError::BadRequest(format!(
+                            "image exceeds 8MB limit ({} bytes); use scripts/preview.ps1 for a link instead",
+                            bytes.len()
+                        )));
+                    }
+                    let data = BASE64.encode(&bytes);
+                    Ok(json!({
+                        "__rigport_image": {
+                            "data": data,
+                            "mime_type": mime_type
+                        }
+                    }))
                 }
                 "fs_search" => {
                     let root_key = Self::req_str(&args, "root")?;

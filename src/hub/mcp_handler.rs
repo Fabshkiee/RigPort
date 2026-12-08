@@ -108,6 +108,16 @@ impl ServerHandler for RigPortMcpServer {
             .await
         {
             Ok(val) => {
+                if let Some(img) = val.get("__rigport_image")
+                    && let (Some(data), Some(mime)) = (
+                        img.get("data").and_then(|v| v.as_str()),
+                        img.get("mime_type").and_then(|v| v.as_str()),
+                    )
+                {
+                    return Ok(CallToolResponse::from(CallToolResult::success(vec![
+                        ContentBlock::image(data, mime),
+                    ])));
+                }
                 let pretty = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
                 Ok(CallToolResponse::from(CallToolResult::success(vec![
                     ContentBlock::text(pretty),
