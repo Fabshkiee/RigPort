@@ -49,7 +49,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 cap-std = "4"
 ignore = "0.4"
 similar = "2"
-which = "7"
+which = "8"
 unicode-normalization = "0.1"
 
 # Cross-OS System Spokes
