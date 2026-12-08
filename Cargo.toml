@@ -36,7 +36,7 @@ schemars = "1"
 # Auth, Passkeys, TOTP & Crypto
 webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation"] }
 webauthn-rs-proto = "0.6.2"
-totp-rs = { version = "5", features = ["qr", "gen_secret", "otpauth"] }
+totp-rs = { version = "6", features = ["qr", "gen_secret", "otpauth"] }
 sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
