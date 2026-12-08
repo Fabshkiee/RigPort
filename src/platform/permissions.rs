@@ -72,7 +72,11 @@ fn set_private_permissions(path: &Path, _is_dir: bool) -> AppResult<()> {
 
     // Restrict ACL to current user via icacls (/inheritance:r /grant:r %USERNAME%:F)
     if let Ok(user) = std::env::var("USERNAME") {
-        let grant = format!("{user}:(OI)(CI)F");
+        let grant = if is_dir {
+            format!("{user}:(OI)(CI)F")
+        } else {
+            format!("{user}:F")
+        };
         let _ = std::process::Command::new("icacls")
             .arg(path)
             .args(["/inheritance:r", "/grant:r", &grant])

@@ -205,16 +205,21 @@ mod tests {
         let state = test_state().await;
         let app = build_admin_router(state.clone());
 
-        // Attempting to add /etc must return 403 Forbidden
+        // Attempting to add an OS system root must return 403 Forbidden
+        let denied_path = if cfg!(windows) { r"C:\Windows" } else { "/etc" };
+        let denied_body = json!({
+            "alias": "sysroot",
+            "path": denied_path,
+            "read_only": true
+        })
+        .to_string();
         let req = Request::builder()
             .method("POST")
             .uri("/api/roots")
             .header(header::HOST, "127.0.0.1:8080")
             .header("x-rigport-csrf", "boot-csrf-secret")
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                r#"{"alias":"etc","path":"/etc","read_only":true}"#,
-            ))
+            .body(Body::from(denied_body))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
