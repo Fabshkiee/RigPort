@@ -15,12 +15,23 @@
     <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
       <div class="sidebar-brand">
         <div class="brand-row">
-          <div class="brand-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="7" height="7" rx="1.5" />
-              <rect x="14" y="3" width="7" height="7" rx="1.5" />
-              <rect x="8.5" y="14" width="7" height="7" rx="1.5" />
-              <path d="M10 6.5h4M6.5 10v2.5a1.5 1.5 0 0 0 1.5 1.5h2M17.5 10v2.5a1.5 1.5 0 0 1-1.5 1.5h-2" />
+          <div class="brand-mark" aria-hidden="true" style="background:transparent;">
+            <svg width="30" height="30" viewBox="0 0 256 256" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="rpNavFace" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#252D42" />
+                  <stop offset="100%" stop-color="#0D111B" />
+                </linearGradient>
+                <linearGradient id="rpNavR" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#A5B4FC" />
+                  <stop offset="50%" stop-color="#6366F1" />
+                  <stop offset="100%" stop-color="#4F46E5" />
+                </linearGradient>
+              </defs>
+              <path d="M 52 20 H 204 A 32 32 0 0 1 236 52 V 158 A 24 24 0 0 1 229 175 L 175 229 A 24 24 0 0 1 158 236 H 52 A 32 32 0 0 1 20 204 V 52 A 32 32 0 0 1 52 20 Z" fill="url(#rpNavFace)" stroke="#818CF8" stroke-opacity="0.35" stroke-width="5" />
+              <path d="M 64 48 H 192 A 16 16 0 0 1 208 64 V 150 A 14 14 0 0 1 204 160 L 160 204 A 14 14 0 0 1 150 208 H 64 A 16 16 0 0 1 48 192 V 64 A 16 16 0 0 1 64 48 Z" fill="#070A12" />
+              <path fill-rule="evenodd" d="M 80 70 H 150 A 32 32 0 0 1 182 102 V 108 A 30 30 0 0 1 154 138 L 182 182 H 148 L 122 140 H 108 V 182 H 80 Z M 108 94 V 116 H 146 L 154 108 V 94 Z" fill="url(#rpNavR)" />
+              <rect x="114" y="102" width="28" height="6.5" rx="3.25" fill="#10B981" />
             </svg>
           </div>
           <span class="brand-title">RigPort</span>
