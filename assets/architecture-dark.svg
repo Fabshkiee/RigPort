@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="RigPort Hub-and-Spoke Architecture">
+  <defs>
+    <marker id="arr-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#818CF8" />
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10B981" />
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748B" />
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+      .mono { font-family: "JetBrains Mono", "SF Mono", ui-monospace, monospace; }
+      .title { fill: #F1F5F9; font-size: 13.5px; font-weight: 600; }
+      .sub { fill: #94A3B8; font-size: 11.5px; }
+      .chip { fill: #CBD5E1; font-size: 10.5px; font-weight: 500; }
+      .zone { fill: #64748B; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; }
+    </style>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0" y="0" width="960" height="520" rx="14" fill="#0B0E14" stroke="#1E293B" stroke-width="1.5" />
+
+  <!-- Layer 1: Clients -->
+  <g transform="translate(40, 28)">
+    <rect width="580" height="68" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <circle cx="20" cy="24" r="4" fill="#818CF8" />
+    <text x="32" y="28" class="sans title">Cloud AI Chatbots &amp; Local CLI Agents</text>
+    <text x="20" y="50" class="sans sub">Google Gemini  ·  Anthropic Claude  ·  OpenAI ChatGPT  ·  Claude Code  ·  Gemini CLI  ·  Cursor</text>
+  </g>
+
+  <!-- Ingress Connector -->
+  <line x1="330" y1="96" x2="330" y2="146" stroke="#818CF8" stroke-width="1.75" marker-end="url(#arr-indigo)" />
+  <rect x="202" y="108" width="256" height="24" rx="6" fill="#0F131B" stroke="#312E81" stroke-width="1" />
+  <text x="330" y="124" text-anchor="middle" class="mono chip" fill="#A5B4FC">HTTPS · Tailscale / Cloudflared / Custom</text>
+
+  <!-- Layer 2 Left: Public MCP Hub (:3000) -->
+  <g transform="translate(40, 150)">
+    <rect width="580" height="114" rx="10" fill="#151A24" stroke="#4F46E5" stroke-width="1.5" />
+    <circle cx="20" cy="24" r="4" fill="#10B981" />
+    <text x="32" y="28" class="sans title">Public MCP Hub</text>
+    <rect x="148" y="14" width="54" height="20" rx="5" fill="#1E1B4B" stroke="#4338CA" />
+    <text x="175" y="28" text-anchor="middle" class="mono chip" fill="#C7D2FE">:3000</text>
+    <text x="560" y="28" text-anchor="end" class="mono sub" fill="#10B981">POST /mcp (JSON)</text>
+
+    <text x="20" y="54" class="sans sub">• MCP 2026-07-28 Streamable HTTP (stateless JSON + Gemini schema sanitizer)</text>
+    <text x="20" y="76" class="sans sub">• OAuth 2.1 + PKCE (S256) · RFC 9728 / 8414 / 9207 · SSRF-guarded CIMD + Persistent DCR</text>
+    <text x="20" y="98" class="sans sub">• Multi-Factor Consent: WebAuthn Passkeys · RFC 6238 TOTP · 4-Digit Local Push</text>
+  </g>
+
+  <!-- Layer 2 Right: Private Admin Control Plane (127.0.0.1:8080) -->
+  <g transform="translate(656, 28)">
+    <rect width="264" height="236" rx="10" fill="#111620" stroke="#10B981" stroke-opacity="0.45" stroke-width="1.25" />
+    <circle cx="20" cy="24" r="4" fill="#10B981" />
+    <text x="32" y="28" class="sans title">Private Admin Plane</text>
+    <rect x="20" y="40" width="124" height="22" rx="5" fill="#064E3B" fill-opacity="0.45" stroke="#059669" stroke-opacity="0.6" />
+    <text x="82" y="55" text-anchor="middle" class="mono chip" fill="#6EE7B7">127.0.0.1:8080</text>
+    <text x="154" y="55" class="sans sub">Loopback Only</text>
+
+    <text x="20" y="88" class="sans sub">• Embedded UI (rust-embed, 0 npm)</text>
+    <text x="20" y="112" class="sans sub">• Host Pinning + Origin + CSRF</text>
+    <text x="20" y="136" class="sans sub">• Cross-OS Folder Picker</text>
+    <text x="20" y="160" class="sans sub">• Permission Profiles &amp; Revoke</text>
+    <text x="20" y="184" class="sans sub">• Global Kill Switch</text>
+    <text x="20" y="208" class="sans sub">• Real-Time SSE Audit Stream</text>
+  </g>
+
+  <!-- Admin -> Policy Gate Connector -->
+  <path d="M 788 264 L 788 326 L 626 326" fill="none" stroke="#10B981" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arr-emerald)" />
+
+  <!-- Hub -> Spoke Manager Connector -->
+  <line x1="330" y1="264" x2="330" y2="296" stroke="#818CF8" stroke-width="1.75" marker-end="url(#arr-indigo)" />
+
+  <!-- Layer 3: Spoke Manager & Policy Gate -->
+  <g transform="translate(40, 300)">
+    <rect width="580" height="54" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <text x="20" y="24" class="sans title">Spoke Manager · Profile Policy Gate · Audit Dispatcher</text>
+    <text x="20" y="43" class="sans sub">Enforces Permission Profiles, Tool Safety Annotations, and SQLite WAL persistence (0700/0600)</text>
+  </g>
+
+  <!-- Spoke Bus Lines -->
+  <path d="M 330 354 L 330 378 M 140 378 L 810 378" fill="none" stroke="#475569" stroke-width="1.5" />
+  <line x1="140" y1="378" x2="140" y2="398" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-muted)" />
+  <line x1="365" y1="378" x2="365" y2="398" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-muted)" />
+  <line x1="590" y1="378" x2="590" y2="398" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-muted)" />
+  <line x1="810" y1="378" x2="810" y2="398" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-muted)" />
+
+  <!-- Layer 4: Spokes -->
+  <g transform="translate(40, 402)">
+    <rect width="200" height="86" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <text x="16" y="26" class="mono title">fs_* Spoke</text>
+    <text x="16" y="48" class="sans sub">cap-std Sandbox + Denylist</text>
+    <text x="16" y="68" class="mono chip" fill="#94A3B8">read · write · patch · diff</text>
+  </g>
+
+  <g transform="translate(265, 402)">
+    <rect width="200" height="86" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <text x="16" y="26" class="mono title">dev_exec Spoke</text>
+    <text x="16" y="48" class="sans sub">Shell-free Binary Allowlist</text>
+    <text x="16" y="68" class="mono chip" fill="#94A3B8">pgid / JobObject kill</text>
+  </g>
+
+  <g transform="translate(490, 402)">
+    <rect width="200" height="86" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <text x="16" y="26" class="mono title">sys_* Spoke</text>
+    <text x="16" y="48" class="sans sub">Cross-OS Host Telemetry</text>
+    <text x="16" y="68" class="mono chip" fill="#94A3B8">stats · clipboard · url</text>
+  </g>
+
+  <g transform="translate(715, 402)">
+    <rect width="205" height="86" rx="10" fill="#151A24" stroke="#273142" stroke-width="1.25" />
+    <text x="16" y="26" class="mono title">External MCP Bridge</text>
+    <text x="16" y="48" class="sans sub">Lazy Stdio &amp; HTTP Proxy</text>
+    <text x="16" y="68" class="mono chip" fill="#94A3B8">uvx blender-mcp + custom</text>
+  </g>
+</svg>
