@@ -321,11 +321,10 @@ impl Spoke for FsSpoke {
                         && bytes.len() > INLINE_RESIZE_THRESHOLD
                     {
                         let ps_script = r#"
-param([string]$p)
 Add-Type -AssemblyName System.Drawing
-$img = [System.Drawing.Image]::FromFile($p)
+$img = [System.Drawing.Image]::FromFile($env:RIGPORT_IMG_PATH)
 try {
-    $max = 1024
+    $max = 960
     $scale = [Math]::Min(1.0, $max / [Math]::Max($img.Width, $img.Height))
     $w = [int]([Math]::Max(1, [Math]::Round($img.Width * $scale)))
     $h = [int]([Math]::Max(1, [Math]::Round($img.Height * $scale)))
@@ -337,7 +336,7 @@ try {
     $ms = New-Object System.IO.MemoryStream
     $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
     $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
-    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]80)
+    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]75)
     $bmp.Save($ms, $enc, $ep)
     $bmp.Dispose()
     [Convert]::ToBase64String($ms.ToArray())
@@ -347,8 +346,8 @@ try {
 }
 "#;
                         let out = tokio::process::Command::new("powershell")
-                            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script, "-p"])
-                            .arg(&full)
+                            .env("RIGPORT_IMG_PATH", &full)
+                            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script])
                             .output()
                             .await;
                         match out {
