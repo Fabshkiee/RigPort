@@ -598,6 +598,13 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
         .unwrap();
     assert_eq!(evil_host.status(), StatusCode::FORBIDDEN);
 
+    let denied_path = if cfg!(windows) { r"C:\Windows" } else { "/etc" };
+    let denied_body = serde_json::json!({
+        "alias": "sysroot",
+        "path": denied_path,
+        "read_only": true
+    })
+    .to_string();
     let denied_root = admin
         .oneshot(
             Request::builder()
@@ -606,9 +613,7 @@ async fn e2e_oauth_cimd_dcr_mcp_rotation_killswitch_and_guards() {
                 .header(header::HOST, "127.0.0.1:8080")
                 .header("x-rigport-csrf", "e2e-csrf-token")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    r#"{"alias":"etc","path":"/etc","read_only":true}"#,
-                ))
+                .body(Body::from(denied_body))
                 .unwrap(),
         )
         .await
