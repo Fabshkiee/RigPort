@@ -25,13 +25,10 @@ pub fn list_top_level_mounts() -> Vec<MountPoint> {
 
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
-        // SAFETY: `GetLogicalDrives` takes no pointers and returns a bitmask of drives A..Z.
-        let mask = unsafe { GetLogicalDrives() };
-        for idx in 0..26u32 {
-            if (mask & (1 << idx)) != 0 {
-                let letter = (b'A' + idx as u8) as char;
-                let path = format!("{letter}:\\");
+        for byte in b'A'..=b'Z' {
+            let letter = byte as char;
+            let path = format!("{letter}:\\");
+            if Path::new(&path).exists() {
                 mounts.push(MountPoint {
                     label: format!("{letter}: Drive"),
                     path,

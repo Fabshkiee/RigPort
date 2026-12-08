@@ -217,11 +217,10 @@ pub async fn run_with_timeout(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn timeout_kills_entire_process_group() {
         let mut cmd = Command::new("sh");

@@ -86,11 +86,10 @@ fn set_private_permissions(_path: &Path, _is_dir: bool) -> AppResult<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn enforces_0700_dir_and_0600_file_on_unix() {
         use std::os::unix::fs::PermissionsExt;
