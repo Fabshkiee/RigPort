@@ -307,18 +307,68 @@ impl Spoke for FsSpoke {
                     let bytes = tokio::fs::read(&full).await.map_err(|e| {
                         AppError::BadRequest(format!("failed to read image '{}': {e}", path))
                     })?;
-                    const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-                    if bytes.len() > MAX_IMAGE_BYTES {
+                    const MAX_RAW_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+                    if bytes.len() > MAX_RAW_IMAGE_BYTES {
                         return Err(AppError::BadRequest(format!(
-                            "image exceeds 8MB limit ({} bytes); use scripts/preview.ps1 for a link instead",
+                            "image exceeds 25MB limit ({} bytes); use scripts/preview.ps1 for a link instead",
                             bytes.len()
                         )));
                     }
-                    let data = BASE64.encode(&bytes);
+                    // Gemini web chat drops large base64 MCP ImageContent payloads (> ~500KB).
+                    // On Windows, auto-downscale large images to <=1024px JPEG using built-in .NET System.Drawing (zero Rust crates).
+                    const INLINE_RESIZE_THRESHOLD: usize = 400 * 1024;
+                    let (final_data, final_mime) = if cfg!(windows)
+                        && bytes.len() > INLINE_RESIZE_THRESHOLD
+                    {
+                        let ps_script = r#"
+param([string]$p)
+Add-Type -AssemblyName System.Drawing
+$img = [System.Drawing.Image]::FromFile($p)
+try {
+    $max = 1024
+    $scale = [Math]::Min(1.0, $max / [Math]::Max($img.Width, $img.Height))
+    $w = [int]([Math]::Max(1, [Math]::Round($img.Width * $scale)))
+    $h = [int]([Math]::Max(1, [Math]::Round($img.Height * $scale)))
+    $bmp = New-Object System.Drawing.Bitmap($w, $h)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.DrawImage($img, 0, 0, $w, $h)
+    $g.Dispose()
+    $ms = New-Object System.IO.MemoryStream
+    $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]80)
+    $bmp.Save($ms, $enc, $ep)
+    $bmp.Dispose()
+    [Convert]::ToBase64String($ms.ToArray())
+    $ms.Dispose()
+} finally {
+    $img.Dispose()
+}
+"#;
+                        let out = tokio::process::Command::new("powershell")
+                            .args(["-NoProfile", "-NonInteractive", "-Command", ps_script, "-p"])
+                            .arg(&full)
+                            .output()
+                            .await;
+                        match out {
+                            Ok(o) if o.status.success() => {
+                                let b64 = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                                if !b64.is_empty() {
+                                    (b64, "image/jpeg")
+                                } else {
+                                    (BASE64.encode(&bytes), mime_type)
+                                }
+                            }
+                            _ => (BASE64.encode(&bytes), mime_type),
+                        }
+                    } else {
+                        (BASE64.encode(&bytes), mime_type)
+                    };
                     Ok(json!({
                         "__rigport_image": {
-                            "data": data,
-                            "mime_type": mime_type
+                            "data": final_data,
+                            "mime_type": final_mime
                         }
                     }))
                 }

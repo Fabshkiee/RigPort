@@ -12,12 +12,20 @@ if ($env:RIGPORT_PREVIEW_URL) {
     $baseUrl = $env:RIGPORT_PREVIEW_URL.TrimEnd('/')
 } else {
     $tsDns = $null
-    try {
-        $tsJson = tailscale status --json 2>$null | ConvertFrom-Json
-        if ($tsJson.Self.DNSName) {
-            $tsDns = $tsJson.Self.DNSName.TrimEnd('.')
-        }
-    } catch {}
+    $tsCandidates = @(
+        "tailscale",
+        "$env:USERPROFILE\scoop\shims\tailscale.exe",
+        "C:\Program Files\Tailscale\tailscale.exe"
+    )
+    foreach ($tsBin in $tsCandidates) {
+        try {
+            $tsJson = & $tsBin status --json 2>$null | ConvertFrom-Json
+            if ($tsJson.Self.DNSName) {
+                $tsDns = $tsJson.Self.DNSName.TrimEnd('.')
+                break
+            }
+        } catch {}
+    }
     if ($tsDns) {
         $baseUrl = "https://$tsDns/preview"
     } else {
@@ -76,4 +84,4 @@ if ($File -ne "") {
 }
 
 $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-Write-Output "$baseUrl/$targetName?t=$ts"
+Write-Output "$baseUrl/${targetName}?t=$ts"
