@@ -119,9 +119,7 @@ async fn main() -> Result<()> {
             is_enabled("dev"),
         )
         .await;
-    spokes
-        .register_spoke(Arc::new(SysSpoke::new()), is_enabled("sys"))
-        .await;
+    let sys_enabled = is_enabled("sys");
 
     for rec in spoke_records {
         if rec.kind != "builtin"
@@ -147,6 +145,15 @@ async fn main() -> Result<()> {
         spokes,
         audit_tx,
     );
+    state
+        .spokes
+        .register_spoke(
+            Arc::new(SysSpoke::with_public_endpoint(Arc::clone(
+                &state.public_endpoint,
+            ))),
+            sys_enabled,
+        )
+        .await;
 
     let ingress_mgr = IngressManager::new(state.clone());
     ingress_mgr.apply_current().await;
