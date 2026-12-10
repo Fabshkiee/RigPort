@@ -87,12 +87,13 @@ async fn main() -> Result<()> {
     // Load persisted allowed roots into SandboxPool
     for root in db.list_roots().await? {
         if let Err(err) = sandbox
-            .upsert_root(
+            .upsert_root_with_override(
                 root.id,
                 root.alias,
                 &PathBuf::from(&root.path),
                 root.read_only,
                 root.enabled,
+                true,
             )
             .await
         {
@@ -113,7 +114,10 @@ async fn main() -> Result<()> {
         .register_spoke(Arc::new(FsSpoke::new(sandbox.clone())), is_enabled("fs"))
         .await;
     spokes
-        .register_spoke(Arc::new(DevSpoke::new(sandbox.clone())), is_enabled("dev"))
+        .register_spoke(
+            Arc::new(DevSpoke::with_db(sandbox.clone(), db.clone())),
+            is_enabled("dev"),
+        )
         .await;
     spokes
         .register_spoke(Arc::new(SysSpoke::new()), is_enabled("sys"))

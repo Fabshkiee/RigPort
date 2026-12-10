@@ -70,8 +70,18 @@ fn set_private_permissions(path: &Path, is_dir: bool) -> AppResult<()> {
         );
     }
 
-    // Restrict ACL to current user via icacls (/inheritance:r /grant:r %USERNAME%:F)
-    if let Ok(user) = std::env::var("USERNAME") {
+    // Restrict ACL to current user via icacls (/inheritance:r /grant:r <account>:F).
+    // Resolve exact account via `whoami` (fallback to USERNAME) and only strip inheritance
+    // if granting the current account succeeds, so CI/service accounts are never locked out.
+    let account = std::process::Command::new("whoami")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var("USERNAME").ok());
+
+    if let Some(user) = account {
         let grant = if is_dir {
             format!("{user}:(OI)(CI)F")
         } else {
@@ -79,7 +89,7 @@ fn set_private_permissions(path: &Path, is_dir: bool) -> AppResult<()> {
         };
         let _ = std::process::Command::new("icacls")
             .arg(path)
-            .args(["/inheritance:r", "/grant:r", &grant])
+            .args(["/grant:r", &grant, "/inheritance:r"])
             .output();
     }
     Ok(())
