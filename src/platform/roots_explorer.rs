@@ -82,6 +82,16 @@ pub fn list_top_level_mounts() -> Vec<MountPoint> {
     mounts
 }
 
+fn clean_display_path(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\")
+        && stripped.as_bytes().get(1) == Some(&b':')
+    {
+        return stripped.to_string();
+    }
+    s.into_owned()
+}
+
 /// Safely lists child subdirectories of `dir_path`, annotating denylisted folders with
 /// `denied: true` and `deny_reason`. Never reads file contents and never follows escaping symlinks.
 pub fn browse_directory(
@@ -117,14 +127,14 @@ pub fn browse_directory(
 
         folders.push(FolderNode {
             name,
-            path: child_path.to_string_lossy().into_owned(),
+            path: clean_display_path(&child_path),
             denied: deny_reason.is_some(),
             deny_reason,
         });
     }
 
     folders.sort_by_key(|a| a.name.to_lowercase());
-    Ok((canon.to_string_lossy().into_owned(), folders))
+    Ok((clean_display_path(&canon), folders))
 }
 
 #[cfg(test)]

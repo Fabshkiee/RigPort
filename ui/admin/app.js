@@ -347,12 +347,17 @@ async function browsePath(path) {
   }
 }
 
+function cleanDisplayPath(p) {
+  return typeof p === "string" ? p.replace(/^\\\\\?\\([A-Za-z]:\\)/, "$1") : "";
+}
+
 function renderBreadcrumbs(fullPath) {
   const container = document.getElementById("browse-breadcrumbs");
   container.innerHTML = "";
-  const isWin = /^[A-Za-z]:\\/.test(fullPath);
+  const cleaned = cleanDisplayPath(fullPath);
+  const isWin = /^[A-Za-z]:\\/.test(cleaned);
   const sep = isWin ? "\\" : "/";
-  const parts = fullPath.split(sep).filter(Boolean);
+  const parts = cleaned.split(sep).filter(Boolean);
 
   if (!isWin) {
     const rootBtn = document.createElement("button");
@@ -476,11 +481,12 @@ async function refreshRoots() {
   const ul = document.getElementById("roots-list");
   ul.innerHTML = "";
   data.roots.forEach((r) => {
+    const cleanPath = cleanDisplayPath(r.path);
     const li = document.createElement("li");
     li.innerHTML = `
       <div style="min-width:0;flex:1;">
         <div class="truncate"><strong>${escapeHtml(r.alias)}</strong></div>
-        <div class="mono muted truncate" title="${escapeHtml(r.path)}">${escapeHtml(r.path)}</div>
+        <div class="mono muted truncate" title="${escapeHtml(cleanPath)}">${escapeHtml(cleanPath)}</div>
       </div>
       <div class="folder-actions">
         <button class="btn btn-secondary btn-sm" data-ro>${r.read_only ? "Read-Only" : "Read & Write"}</button>
@@ -530,6 +536,22 @@ function renderPatchbaySpokes(spokes) {
     g.addEventListener("click", () => switchView("spokes"));
     group.appendChild(g);
   });
+}
+
+async function saveDevCommands(prevCfg, extraBinaries) {
+  try {
+    await api("/api/spokes/dev", {
+      method: "PATCH",
+      body: JSON.stringify({
+        config_json: { ...prevCfg, extra_binaries: extraBinaries },
+      }),
+    });
+    state.expandedSpokes.add("dev");
+    await refreshSpokes();
+    toast("Updated allowed dev_exec commands");
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 
 document.getElementById("toggle-add-spoke-btn").addEventListener("click", () => {
@@ -611,6 +633,66 @@ async function refreshSpokes() {
         `;
         toolsBox.appendChild(chip);
       });
+    }
+
+    if (sp.id === "dev") {
+      const cfg = sp.config_json && typeof sp.config_json === "object" ? sp.config_json : {};
+      const customCmds = Array.isArray(cfg.extra_binaries) ? [...cfg.extra_binaries] : [];
+      const builtinCmds = Array.isArray(sp.builtin_commands) ? sp.builtin_commands : [];
+
+      const cmdSection = document.createElement("div");
+      cmdSection.className = "tool-chip-card";
+      cmdSection.style.gridColumn = "1 / -1";
+      cmdSection.innerHTML = `
+        <div class="tool-chip-head" style="margin-bottom:8px;">
+          <strong>Allowed Commands (dev_exec)</strong>
+          <span class="pill">${builtinCmds.length} built-in · ${customCmds.length} custom</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;" data-cmd-list></div>
+        <form style="display:flex;gap:8px;align-items:center;" data-cmd-form>
+          <input type="text" placeholder="Add custom command (e.g. vercel, docker, bun)" style="flex:1;min-width:0;" data-cmd-input />
+          <button class="btn btn-secondary btn-sm" type="submit">Add Command</button>
+        </form>
+      `;
+
+      const cmdList = cmdSection.querySelector("[data-cmd-list]");
+      builtinCmds.forEach((cmd) => {
+        const pill = document.createElement("span");
+        pill.className = "pill mono";
+        pill.textContent = cmd;
+        cmdList.appendChild(pill);
+      });
+      customCmds.forEach((cmd) => {
+        const pill = document.createElement("span");
+        pill.className = "pill pill-success mono";
+        pill.style.display = "inline-flex";
+        pill.style.alignItems = "center";
+        pill.style.gap = "5px";
+        pill.innerHTML = `<span>${escapeHtml(cmd)}</span><button type="button" aria-label="Remove ${escapeHtml(cmd)}" style="background:none;border:0;color:inherit;cursor:pointer;padding:0;line-height:1;font-weight:700;">×</button>`;
+        pill.querySelector("button").addEventListener("click", async () => {
+          const next = customCmds.filter((c) => c !== cmd);
+          await saveDevCommands(cfg, next);
+        });
+        cmdList.appendChild(pill);
+      });
+
+      cmdSection.querySelector("[data-cmd-form]").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const input = cmdSection.querySelector("[data-cmd-input]");
+        const val = input.value.trim();
+        if (!val) return;
+        if (val.includes("/") || val.includes("\\") || /\s/.test(val)) {
+          toast("Enter a bare binary name without spaces or slashes", true);
+          return;
+        }
+        if (builtinCmds.includes(val) || customCmds.some((c) => c.toLowerCase() === val.toLowerCase())) {
+          toast(`"${val}" is already allowed`);
+          return;
+        }
+        await saveDevCommands(cfg, [...customCmds, val]);
+      });
+
+      toolsBox.appendChild(cmdSection);
     }
 
     card.querySelector("[data-expand]").addEventListener("click", () => {

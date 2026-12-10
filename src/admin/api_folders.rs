@@ -84,10 +84,21 @@ pub async fn create_root(
         )
         .await?;
 
+    let display_path = {
+        let raw = info.canonical_path.to_string_lossy();
+        if let Some(stripped) = raw.strip_prefix(r"\\?\")
+            && stripped.as_bytes().get(1) == Some(&b':')
+        {
+            stripped.to_string()
+        } else {
+            raw.into_owned()
+        }
+    };
+
     let record = AllowedRootRecord {
         id,
         alias,
-        path: info.canonical_path.to_string_lossy().into_owned(),
+        path: display_path,
         read_only: body.read_only,
         enabled: true,
         created_at: Utc::now().to_rfc3339(),
