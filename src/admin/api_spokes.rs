@@ -32,7 +32,7 @@ pub async fn list_spokes(State(state): State<AppState>) -> AppResult<Json<Value>
                 })
             })
             .collect();
-        enriched.push(json!({
+        let mut obj = json!({
             "id": sp.id,
             "name": sp.name,
             "kind": sp.kind,
@@ -40,7 +40,16 @@ pub async fn list_spokes(State(state): State<AppState>) -> AppResult<Json<Value>
             "config_json": sp.config_json,
             "updated_at": sp.updated_at,
             "tools": tools,
-        }));
+        });
+        if sp.id == "dev"
+            && let Some(map) = obj.as_object_mut()
+        {
+            map.insert(
+                "builtin_commands".into(),
+                json!(crate::spokes::dev_spoke::ALLOWED_BINARIES),
+            );
+        }
+        enriched.push(obj);
     }
     Ok(Json(json!({ "spokes": enriched })))
 }

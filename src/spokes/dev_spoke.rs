@@ -4,6 +4,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 
+use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::platform::{denylist, process_group};
 use crate::security::sandbox::{SandboxPool, sanitize_relative_path};
@@ -11,7 +12,7 @@ use crate::spokes::{
     BoxFuture, ExecutionContext, Spoke, SpokeToolSpec, ToolSafetyHints, schema_from_value,
 };
 
-const ALLOWED_BINARIES: &[&str] = &[
+pub const ALLOWED_BINARIES: &[&str] = &[
     "git",
     "cargo",
     "rustc",
@@ -63,11 +64,43 @@ const MAX_TIMEOUT_SECS: u64 = 120;
 /// Built-in Scoped Dev Runner Spoke (`dev_exec`).
 pub struct DevSpoke {
     sandbox: SandboxPool,
+    db: Option<Database>,
 }
 
 impl DevSpoke {
     pub fn new(sandbox: SandboxPool) -> Self {
-        Self { sandbox }
+        Self { sandbox, db: None }
+    }
+
+    pub fn with_db(sandbox: SandboxPool, db: Database) -> Self {
+        Self {
+            sandbox,
+            db: Some(db),
+        }
+    }
+
+    async fn load_extra_binaries(&self) -> Vec<String> {
+        let Some(db) = &self.db else {
+            return Vec::new();
+        };
+        let Ok(spokes) = db.list_spokes().await else {
+            return Vec::new();
+        };
+        spokes
+            .into_iter()
+            .find(|s| s.id == "dev")
+            .and_then(|s| {
+                s.config_json
+                    .get("extra_binaries")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -139,7 +172,8 @@ impl Spoke for DevSpoke {
                 .unwrap_or(DEFAULT_TIMEOUT_SECS)
                 .clamp(1, MAX_TIMEOUT_SECS);
 
-            validate_program(program)?;
+            let extra_binaries = self.load_extra_binaries().await;
+            validate_program_with_extra(program, &extra_binaries)?;
             let resolved_bin = which::which(program).map_err(|_| {
                 AppError::NotFound(format!("allowlisted program '{program}' not found in PATH"))
             })?;
@@ -195,12 +229,16 @@ impl Spoke for DevSpoke {
 }
 
 pub fn validate_program(program: &str) -> AppResult<()> {
+    validate_program_with_extra(program, &[])
+}
+
+pub fn validate_program_with_extra(program: &str, extra_binaries: &[String]) -> AppResult<()> {
     if program.contains('/') || program.contains('\\') {
         return Err(AppError::Forbidden(
             "program must be a bare binary name without path separators".into(),
         ));
     }
-    let in_extra = std::env::var("RIGPORT_EXTRA_BINARIES")
+    let in_env = std::env::var("RIGPORT_EXTRA_BINARIES")
         .ok()
         .is_some_and(|list| {
             list.split(',')
@@ -208,9 +246,12 @@ pub fn validate_program(program: &str) -> AppResult<()> {
                 .filter(|s| !s.is_empty())
                 .any(|s| s.eq_ignore_ascii_case(program))
         });
-    if !ALLOWED_BINARIES.contains(&program) && !in_extra {
+    let in_db = extra_binaries
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(program));
+    if !ALLOWED_BINARIES.contains(&program) && !in_env && !in_db {
         return Err(AppError::Forbidden(format!(
-            "program '{program}' is not in the dev_exec binary allowlist (add via RIGPORT_EXTRA_BINARIES)"
+            "program '{program}' is not in the dev_exec binary allowlist (add it under Spokes & Tools -> Scoped Dev Runner)"
         )));
     }
     Ok(())
