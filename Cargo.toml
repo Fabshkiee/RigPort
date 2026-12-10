@@ -91,10 +91,11 @@ debug = 0
 
 [profile.fast]
 inherits = "release"
-lto = "thin"
+lto = false
 codegen-units = 16
-opt-level = 2
+opt-level = 1
 strip = false
+incremental = true
 
 [profile.release]
 lto = true
