@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RigPort Preview</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0d1017; --card: #151a24; --border: #252c3b; --text: #e6ebf5; --muted: #8b95a7; --accent: #6c8cff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 1200px; margin: 0 auto 16px; }
+    h1 { font-size: 16px; font-weight: 600; margin: 0; }
+    .meta { font-size: 12px; color: var(--muted); }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; max-width: 1200px; margin: 0 auto; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+    .media { aspect-ratio: 16 / 10; background: #07090e; display: flex; align-items: center; justify-content: center; overflow: hidden; cursor: zoom-in; }
+    .media img, .media video { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .foot { padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+    .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+    a.dl { color: var(--accent); text-decoration: none; flex-shrink: 0; }
+    .empty { text-align: center; color: var(--muted); padding: 60px 16px; }
+    .lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.92); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>RigPort Preview</h1>
+      <div class="meta" id="status">Loading…</div>
+    </div>
+    <button type="button" onclick="loadGallery()">Refresh</button>
+  </header>
+  <main id="grid" class="grid"></main>
+  <div id="lightbox" class="lightbox" onclick="this.classList.remove('open')">
+    <img id="lb-img" alt="Preview" />
+  </div>
+  <script>
+    async function loadGallery() {
+      const grid = document.getElementById("grid");
+      const status = document.getElementById("status");
+      try {
+        const res = await fetch(`./manifest.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const items = await res.json();
+        grid.innerHTML = "";
+        if (!Array.isArray(items) || items.length === 0) {
+          status.textContent = "No previews staged";
+          grid.innerHTML = `<div class="empty">No images or videos staged yet.</div>`;
+          return;
+        }
+        status.textContent = `${items.length} item${items.length === 1 ? "" : "s"}`;
+        items.forEach((item) => {
+          const url = `./${encodeURIComponent(item.file)}?t=${item.ts || Date.now()}`;
+          const card = document.createElement("article");
+          card.className = "card";
+          const media = document.createElement("div");
+          media.className = "media";
+          if (item.type === "video") {
+            const v = document.createElement("video");
+            v.src = url;
+            v.controls = true;
+            v.playsInline = true;
+            media.style.cursor = "default";
+            media.appendChild(v);
+          } else {
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = item.name || item.file;
+            img.loading = "lazy";
+            media.onclick = () => {
+              document.getElementById("lb-img").src = url;
+              document.getElementById("lightbox").classList.add("open");
+            };
+            media.appendChild(img);
+          }
+          const foot = document.createElement("div");
+          foot.className = "foot";
+          const name = document.createElement("span");
+          name.className = "name";
+          name.title = item.name || item.file;
+          name.textContent = item.name || item.file;
+          const dl = document.createElement("a");
+          dl.className = "dl";
+          dl.href = url;
+          dl.download = item.name || item.file;
+          dl.textContent = "Open";
+          dl.target = "_blank";
+          foot.append(name, dl);
+          card.append(media, foot);
+          grid.appendChild(card);
+        });
+      } catch (e) {
+        status.textContent = "Waiting for preview…";
+        grid.innerHTML = `<div class="empty">No manifest found yet.</div>`;
+      }
+    }
+    loadGallery();
+  </script>
+</body>
+</html>
