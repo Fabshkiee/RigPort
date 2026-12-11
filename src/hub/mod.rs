@@ -93,6 +93,10 @@ pub fn build_hub_router(state: AppState) -> Router {
             "/oauth/consent/push/{id}/status",
             get(factors::consent_push_status),
         )
+        .route("/preview", get(serve_preview_index))
+        .route("/preview/", get(serve_preview_index))
+        .route("/preview/manifest.json", get(serve_preview_manifest))
+        .route("/preview/{file}", get(serve_preview_file))
         .merge(protected_mcp)
         .layer(middleware::from_fn_with_state(
             limiter,
@@ -100,6 +104,114 @@ pub fn build_hub_router(state: AppState) -> Router {
         ))
         .layer(cors)
         .with_state(state)
+}
+
+async fn serve_preview_index() -> Response {
+    serve_preview_file(axum::extract::Path("index.html".to_string())).await
+}
+
+async fn serve_preview_manifest() -> Response {
+    let preview_dir = std::path::PathBuf::from("preview");
+    let mut items = Vec::new();
+    if let Ok(mut entries) = tokio::fs::read_dir(&preview_dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name != "index.html" && is_valid_preview_filename(&name) {
+                let is_video = preview_content_type(&name).starts_with("video/");
+                let ts = entry
+                    .metadata()
+                    .await
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
+                items.push(json!({
+                    "file": name,
+                    "name": name,
+                    "type": if is_video { "video" } else { "image" },
+                    "ts": ts,
+                }));
+            }
+        }
+    }
+    items.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+    (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(items),
+    )
+        .into_response()
+}
+
+async fn serve_preview_file(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    if !is_valid_preview_filename(&file) {
+        return (StatusCode::BAD_REQUEST, "invalid preview filename").into_response();
+    }
+
+    let preview_dir = std::path::PathBuf::from("preview");
+    let Ok(canon_dir) = tokio::fs::canonicalize(&preview_dir).await else {
+        return (StatusCode::NOT_FOUND, "preview not found").into_response();
+    };
+    let candidate = canon_dir.join(&file);
+    let Ok(canon_file) = tokio::fs::canonicalize(&candidate).await else {
+        return (StatusCode::NOT_FOUND, "preview not found").into_response();
+    };
+    if !canon_file.starts_with(&canon_dir) {
+        return (StatusCode::FORBIDDEN, "forbidden").into_response();
+    }
+
+    let Ok(bytes) = tokio::fs::read(&canon_file).await else {
+        return (StatusCode::NOT_FOUND, "preview not found").into_response();
+    };
+
+    let content_type = preview_content_type(&file);
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+fn is_valid_preview_filename(name: &str) -> bool {
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
+        return false;
+    }
+    if name == "index.html" {
+        return true;
+    }
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let valid_slot = matches!(stem, "slot1" | "slot2" | "slot3" | "slot4" | "slot5");
+    let valid_ext = matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "mp4" | "webm" | "mov" | "mkv" | "html"
+    );
+    valid_slot && valid_ext
+}
+
+fn preview_content_type(name: &str) -> &'static str {
+    match name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("mkv") => "video/x-matroska",
+        Some("html") => "text/html; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 async fn mcp_probe_and_log_middleware(mut req: Request, next: Next) -> Response {
@@ -232,4 +344,21 @@ fn unauthorized_with_challenge(challenge: &str, msg: &str) -> Response {
         resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
     }
     resp
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn validates_only_slot_media_filenames() {
+        assert!(is_valid_preview_filename("slot1.png"));
+        assert!(is_valid_preview_filename("slot5.WEBP"));
+        assert!(is_valid_preview_filename("slot3.mp4"));
+        assert!(!is_valid_preview_filename("../Cargo.toml"));
+        assert!(!is_valid_preview_filename("slot6.png"));
+        assert!(!is_valid_preview_filename(".slot"));
+        assert!(!is_valid_preview_filename("slot1.exe"));
+        assert!(!is_valid_preview_filename("sub/slot1.png"));
+    }
 }
